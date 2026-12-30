@@ -8,13 +8,13 @@ benchmarks and keep the `kimi`/paid quality path available for risky work.
 | T0 | deterministic | shell/rg/read ranges/git diff/tests/JSON tools | lookup, extraction, checks | no LLM call, no context |
 | T1 | helper subagent | best healthy `opencode/*-free` selected by `freepool --apply` (current local: `deepseek-v4.1-flash-free#low`) | bounded public text summaries/extraction | file tools denied; public packets only; secret-redaction safety net; max 8 steps; escalate once |
 | T2 | routine paid | benchmark-selected efficient Go model (e.g. `deepseek-v4.1-flash#low` if your gates pass) | normal multi-step coding | isolated benchmark before changing default; circuit breaker |
-| T3 | quality override | `kimi-k3.2-flash` (or stronger verified model) | security, migrations, ambiguity, production-impacting work | never compare only by price; quality gates first |
+| T3 | manual stronger model | `kimi-k3.2-flash` (or another verified Go model selected manually) | security, migrations, ambiguity, production-impacting work | never compare only by price; quality gates first |
 | T4 | independent review | strong model in a separate read-only session | review of plans/patches/security | deterministic tests remain the oracle |
 
 ## Local decisions
 
-- Default remains the quality baseline until the T2 candidate passes all quality gates on the project's
-  task suite; switching is a one-command operation (`quality` / `default-model`) with backup.
+- Default is `opencode-go/deepseek-v4.1-flash#low` (configured on the build agent so the variant is retained);
+  switch models manually in OpenCode when a stronger model is needed. No automatic quality agent/mode exists.
 - Native free models are preferred over contributor/training models. `beam-contributor` remains excluded
   (limited region). `allow_training = "public-only"` only permits contributor models for public-scope tasks,
   never private code; the helper agent's file tools are denied.

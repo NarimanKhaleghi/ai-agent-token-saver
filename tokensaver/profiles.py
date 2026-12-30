@@ -149,12 +149,12 @@ def validate_profile(p: dict) -> None:
 def validate_local_profile(local: dict) -> None:
     if not isinstance(local, dict):
         raise ProfileError("local profile must be a JSON object")
-    allowed = {"base_profile", "profile", "description", "default_model", "quality_model",
+    allowed = {"base_profile", "profile", "description", "review_model",
                "plugin", "config", "free_pool", "agents"}
     extra = set(local) - allowed
     if extra:
         raise ProfileError(f"unknown local profile keys: {sorted(extra)}")
-    for k in ("base_profile", "profile", "description", "default_model", "quality_model"):
+    for k in ("base_profile", "profile", "description", "review_model"):
         if k in local and local[k] is not None and not isinstance(local[k], str):
             raise ProfileError(f"local profile {k} must be a string")
     if "base_profile" in local and "profile" in local:

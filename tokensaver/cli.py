@@ -290,89 +290,6 @@ def cmd_audit(a):
     return 0
 
 
-def cmd_quality(a):
-    """Switch default and build-agent model to the local profile's quality model with backup."""
-    local = _load_local_profile()
-    if not local or not local.get("quality_model"):
-        raise SystemExit("no quality_model in local profile")
-    cfg_file = config.primary_config_file()
-    with open(cfg_file) as f:
-        text = f.read()
-    from . import jsonc
-    prev = jsonc.find(text, "model")
-    prev_build = jsonc.find(text, "agents", "build", "model")
-    p = os.path.join(config.data_dir(), "local-model-state.json")
-    st = {
-        "previous": None if prev is jsonc._MISSING else prev,
-        "previous_build": None if prev_build is jsonc._MISSING else prev_build,
-        "config_file": cfg_file,
-        "changed_at": __import__("datetime").datetime.now().astimezone().isoformat(timespec="seconds"),
-    }
-    new_text = jsonc.set_object_key(text, ["model"], local["quality_model"])
-    new_text = jsonc.set_object_key(new_text, ["agents", "build", "model"], local["quality_model"])
-    if not a.yes:
-        print("DRY RUN: would set model ->", local["quality_model"], "(current:", st["previous"], ")")
-        return 0
-    if prev == local["quality_model"] and prev_build == local["quality_model"]:
-        print("model already set to", local["quality_model"])
-        return 0
-    backup.create_backup()
-    tmp = cfg_file + ".tokensaver.tmp"
-    with open(tmp, "w") as f:
-        f.write(new_text)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, cfg_file)
-    with open(p, "w") as f:
-        json.dump(st, f, indent=2)
-    os.chmod(p, 0o600)
-    print("model set to", local["quality_model"], "(previous saved)")
-    return 0
-
-
-def cmd_default_model(a):
-    p = os.path.join(config.data_dir(), "local-model-state.json")
-    local = _load_local_profile()
-    local_build = None
-    if local and isinstance(local.get("agents"), dict):
-        b = local["agents"].get("build")
-        if isinstance(b, dict):
-            local_build = b.get("model")
-    if os.path.isfile(p):
-        st = json.load(open(p))
-        target = st.get("previous")
-        cfg_file = st.get("config_file") or config.primary_config_file()
-        with open(cfg_file) as f:
-            text = f.read()
-        target_build = st.get("previous_build")
-        if target_build is None:
-            target_build = local_build
-    else:
-        target = local.get("default_model") if local else None
-        target_build = local_build
-        if not target:
-            raise SystemExit("no saved model state")
-        cfg_file = config.primary_config_file()
-        with open(cfg_file) as f:
-            text = f.read()
-    if not target:
-        raise SystemExit("no previous default model recorded")
-    if not a.yes:
-        print("DRY RUN: would restore model ->", target, "(build agent ->", target_build, ")")
-        return 0
-    from . import jsonc
-    new_text = jsonc.set_object_key(text, ["model"], target)
-    if target_build:
-        new_text = jsonc.set_object_key(new_text, ["agents", "build", "model"], target_build)
-    backup.create_backup()
-    tmp = cfg_file + ".tokensaver.tmp"
-    with open(tmp, "w") as f:
-        f.write(new_text)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, cfg_file)
-    print("model restored to", target, "(build agent ->", target_build, ")")
-    return 0
-
-
 def cmd_capabilities(a):
     act = a.action
     if act == "search":
@@ -538,8 +455,6 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("updates"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_updates)
     p = sub.add_parser("diagnostics"); p.add_argument("--days", type=int, default=14); p.add_argument("--json", action="store_true"); p.add_argument("--save"); p.set_defaults(func=cmd_diagnostics)
     p = sub.add_parser("audit"); p.add_argument("--json", action="store_true"); p.add_argument("--save"); p.set_defaults(func=cmd_audit)
-    p = sub.add_parser("quality"); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_quality)
-    p = sub.add_parser("default-model"); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_default_model)
     p = sub.add_parser("guard"); p.add_argument("--enforce", action="store_true"); p.add_argument("--list-tombstones", action="store_true"); p.set_defaults(func=cmd_guard)
     p = sub.add_parser("capabilities"); p.add_argument("action", choices=["search", "show", "mcp-list", "mcp-inspect", "mcp-call", "mcp-catalog"]); p.add_argument("query", nargs="?"); p.add_argument("--name"); p.add_argument("--limit", type=int, default=5); p.add_argument("--command"); p.add_argument("--tool"); p.add_argument("--args", default="{}"); p.add_argument("--timeout", type=int, default=30); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_capabilities)
     p = sub.add_parser("admit"); p.add_argument("kind", choices=["skill", "instruction", "agent", "mcp", "plugin"]); p.add_argument("source"); p.add_argument("--name"); p.add_argument("--scope", default="global"); p.add_argument("--no-review", action="store_true"); p.add_argument("--review-model"); p.add_argument("--timeout", type=int, default=90); p.add_argument("--yes", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_admit)

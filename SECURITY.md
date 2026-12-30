@@ -36,6 +36,5 @@ private vulnerability reporting on the repository.
 
 ## Coordinator/administrator notes
 
-Keep OmniRoute or any local gateway bound to `127.0.0.1`, require an API key/dashboard auth even locally, pin
-tested releases, and never commit provider keys into JSON files, screenshots, logs or reports. Check log
-retention and redaction before routing traffic through a gateway.
+Keep any local gateway bound to `127.0.0.1`, require an API key/dashboard auth even locally, pin tested
+releases, and never commit provider keys into JSON files, screenshots, logs or reports.

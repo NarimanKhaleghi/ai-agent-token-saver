@@ -1,11 +1,9 @@
 {
   "base_profile": "balanced",
   "description": "Example private local profile (store outside the repo at ~/.config/opencode-tokensaver/local-profile.json, mode 0600)",
-  "default_model": "your-provider/your-default-model#variant",
-  "quality_model": "your-provider/your-strong-model",
   "config": {
     "update": "notify",
-    "model": "your-provider/your-default-model#variant"
+    "model": "your-provider/your-default-model"
   },
   "free_pool": {
     "enabled": true,
@@ -20,17 +18,58 @@
       "model": "your-provider/your-qualified-free-model#low",
       "steps": 8,
       "permissions": [
-        {"action": "read", "resource": "*", "effect": "deny"},
-        {"action": "glob", "resource": "*", "effect": "deny"},
-        {"action": "grep", "resource": "*", "effect": "deny"},
-        {"action": "edit", "resource": "*", "effect": "deny"},
-        {"action": "shell", "resource": "*", "effect": "deny"},
-        {"action": "subagent", "resource": "*", "effect": "deny"},
-        {"action": "question", "resource": "*", "effect": "deny"},
-        {"action": "webfetch", "resource": "*", "effect": "allow"},
-        {"action": "websearch", "resource": "*", "effect": "allow"},
-        {"action": "skill", "resource": "*", "effect": "allow"}
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "question",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "webfetch",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "websearch",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "*",
+          "effect": "allow"
+        }
       ]
     }
-  }
+  },
+  "review_model": "opencode-go/kimi-k3.2-flash"
 }

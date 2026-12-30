@@ -1,10 +1,21 @@
 # Changelog
 
-## Unreleased (2026-12-31 second hardening pass)
+## Unreleased (2026-12-31 final pass)
+
+- Removed the redundant `quality` primary agent and its CLI/state; only OpenCode/OpenCode Go and the optional
+  native free helper remain. Admission review model is `review_model` (decoupled).
+- Removed OmniRoute references from package docs/config; legacy owner token files untouched.
+- Admission Gate: added scrubbed-HOME stdio MCP `tools/list`/schema/instructions probe and isolated local
+  plugin smoke; MCP/plugin can become approved-candidates when measured, otherwise stay pending/policy-denied.
+- Instructions tightened to strict concise/minimal-code rules after paired 2x2 pilot (all tests passed, mean
+  output tokens 562 -> 394.5, instructions size 2267 -> 1269 chars).
+- Tests: 45 Python + 8 Bun; privacy scan clean; doctor green with 15 policies.
+
+## 2026-12-31 second hardening pass
 
 - Default model variant fixed: `agents.build.model = opencode-go/deepseek-v4.1-flash#low` while root model is
-  variant-free; verified new sessions use `variant=low`. `quality` new sessions use `kimi-k3.2-flash`; CLI
-  `quality`/`default-model` now switch/restore both root and build-agent model with backup.
+  variant-free; verified new sessions use `variant=low`. The redundant `quality` agent/CLI was removed later;
+  models are selected manually and only OpenCode/OpenCode Go providers remain configured.
 - Output discipline + minimal-code/planning rules added to the always-on instructions (quality-preserving,
   concise, no hidden failures).
 - L1 extended safely to non-code `read`/`webfetch` outputs; line-numbered code is protected; retention in the
@@ -40,4 +51,4 @@
 - Panel: hardened read-only local dashboard (cookie session, CSP, no `innerHTML`, loopback-only Host check).
 - Docs/CI: all profiles validated, public results/templates, sanitized benchmark notes; real-repo 15-task
   suite manifest (`benchmarks/real_repos.json`) and isolated lab checks for Headroom 0.46.0, DCP 4.0.2 and
-  OmniRoute 3.8.56 (none enabled live).
+  Headroom/DCP isolated checks (none enabled live).

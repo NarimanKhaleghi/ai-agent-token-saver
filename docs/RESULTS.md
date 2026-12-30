@@ -6,7 +6,7 @@ circuit breaker (default +35 percentage points, hard 90% rolling / 85% weekly).
 
 ## Automated checks
 
-- `python3 -m unittest discover -s tests`: 44 tests pass (JSONC, managed install/uninstall/repair, profiles,
+- `python3 -m unittest discover -s tests`: 45 tests pass (JSONC, managed install/uninstall/repair, profiles,
   free-pool privacy/region/selection, guard safety, pre-existing ownership, fail-closed breaker, privacy scan,
   15-task real-repo manifest invariants, admission gate/quarantine/policies/review cache, pricing estimates,
   lazy capabilities skill index + ephemeral stdio MCP client).
@@ -20,8 +20,9 @@ circuit breaker (default +35 percentage points, hard 90% rolling / 85% weekly).
 ## Live configuration verification (31 Dec 2026 hardening pass)
 
 - Default new session model verified in isolation as `opencode-go/deepseek-v4.1-flash` **variant `low`** by
-  overriding the built-in `build` agent model (the V2 root `model` field drops `#variant`). A fresh session using
-  `--agent quality` resolved to `opencode-go/kimi-k3.2-flash`. Existing sessions keep their stored model by design.
+  overriding the built-in `build` agent model (the V2 root `model` field drops `#variant`). Existing sessions keep
+  their stored model by design. The earlier `quality` agent was removed as redundant (model is selected by the
+  user/current model selector; no unique behavior was provided).
 - Admission Gate: `admission sync-policies --yes` wrote 15 allowlist statements (`mcp.use`/`skill.use`/`plugin.use`
   deny-all + baseline/approved allows); isolated OpenCode smoke with the same allowlist loaded the tokensaver
   plugin and passed; `doctor` reports `admission_policies` and `admission_policy_synced` as OK.
@@ -31,6 +32,25 @@ circuit breaker (default +35 percentage points, hard 90% rolling / 85% weekly).
   for shell-denied helpers.
 - Local profile retention raised to 168h and L1 extended to non-code `read`/`webfetch` outputs; code (including
   line-numbered code) remains protected by tests.
+
+## Final hardening pass (31 Dec 2026)
+
+- Removed the redundant `quality` agent/CLI and OmniRoute references from the active package/config; only
+  OpenCode + OpenCode Go (plus native free models/helper) remain. Legacy token files are untouched per owner
+  request. Admission review model is decoupled via `review_model`.
+- Admission Gate completed its MCP/plugin sandbox path: local stdio MCP servers are probed in a scrubbed temp
+  HOME for real `tools/list`, schema chars, instructions and tool count; local plugins get an isolated
+  free-model smoke. Oversized/unknown MCP/plugin remain pending and policy-blocked. Tests cover allow/deny,
+  review cache, MCP sandbox and plugin smoke.
+- Aggressive concise instructions pilot (paired, 2 runs, same `calc.py` bugfix task, paid `deepseek#low`):
+  both variants passed tests and left tests unmodified; output tokens balanced 422/702 (mean 562) vs aggressive
+  455/334 (mean 394.5, ~-30%); instructions file also shrank 2267 -> 1269 chars (fixed input saved every
+  request). Adopted the aggressive variant because quality was preserved; pilot n=2 is directional, not proof.
+- Free helper smoke while free-tier quota was exhausted returned provider.free-limit (429) and did not fall
+  back to a paid model (fail-closed/no-hidden-fallback verified); retryAfter ~71 min. Earlier helper smoke
+  (before the limit) measured 6481 system chars, 3 tool schemas (2074 chars), free bypass and privacy gate pass.
+- L2/warming/compaction decisions unchanged: no blind warming/background changes without provider TTL and A/B
+  evidence; L2 remains documented as provisional/cache-aware.
 
 ## Privacy gate checks
 
@@ -108,12 +128,6 @@ separate workload class (see the exploratory hotkeys bugfix report).
   `@opencode/plugin`; loaded and answered a smoke prompt in isolated OpenCode 2.7.0 (rc 0). Not installed live
   (AGPL-3.0-or-later, duplicate pruning layer, peer-version coupling).
 - **Sleev**: closed-source; excluded without install/testing.
-- **OmniRoute 3.8.56**: installed into a disposable `~/.cache` lab (1,353 packages, 4m, no live service
-  started); CLI `--version`, compression and context-engineering subcommand help executed successfully
-  (`compression preview` requires its server, which was not started to avoid live-port/gateway side effects).
-  Not enabled live: native plugin remains the default; isolated end-to-end proxy routing remains a separate
-  opt-in lab.
-
 ## Notes / limitations
 
 - L2 multi-turn result is measured separately in private reports; because turn-1 model trajectory can differ

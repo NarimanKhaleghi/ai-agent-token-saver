@@ -13,8 +13,11 @@ cost/quality/security gate, and anything not approved cannot silently become act
    - optionally runs a bounded strong-model review in an isolated HOME (cached by source hash + model;
      fail-closed if unavailable),
    - records a manifest with decision `approved-candidate | pending | rejected`.
-   - Skills approved as candidates can be installed with `--yes` (backup + 0600 copy); MCP/plugin entries
-     remain `pending` until sandbox protocol/schema measurement is completed.
+   - Skills approved as candidates can be installed with `--yes` (backup + 0600 copy).
+   - MCP: local stdio commands are probed in a scrubbed temp HOME (`tools/list`, tool count, schema chars,
+     server instructions); oversized/unknown footprint stays `pending`.
+   - Plugin: local paths get static scan + isolated free-model smoke in a temp HOME; unknown/failed stays
+     `pending`. MCP/plugin approvals feed the policy allowlist; remote/auth-dependent servers remain pending.
 2. **Enforcement (ongoing)** — `tokensaver admission sync-policies --yes`:
    - writes OpenCode `policies` allowlist (`mcp.use`, `skill.use`, `plugin.use`: deny all, then allow
      baseline built-ins, installed baseline, and registry-approved items),
@@ -41,5 +44,4 @@ via a tiny CLI:
   no schema in every request). Approved MCP entries are listed by `capabilities mcp-catalog`.
 
 This mirrors progressive disclosure / MCP tool search / RAG-MCP ideas in OpenCode without mutating tool
-definitions per turn (which would invalidate provider caches). MCP/plugin sandbox schema measurement is
-still pending as the next enhancement; current gate conservatively keeps them pending.
+definitions per turn (which would invalidate provider caches).

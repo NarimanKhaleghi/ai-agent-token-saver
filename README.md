@@ -55,7 +55,7 @@ python3 -m tokensaver audit
 Other entry points:
 
 ```bash
-./bin/tokensaver <cmd> ...        # status, doctor, quota, audit, freepool, models, bench, quality, bypass, tune, upgrade-opencode, ...
+./bin/tokensaver <cmd> ...        # status, doctor, quota, audit, freepool, models, bench, bypass, tune, upgrade-opencode, admission, capabilities, ...
 ./rollback.sh                     # restore the latest snapshot
 python3 uninstall.py              # dry-run removal (add --yes to remove)
 python3 uninstall.py --yes --purge-data   # also remove reports/backups (explicit)
@@ -146,8 +146,8 @@ claiming savings for your workload.
 - `python3 -m tokensaver admit skill <path>` quarantines, statically scans, measures description/body
   footprint, optionally runs a cached strong-model review in an isolated HOME, and records a manifest.
   `--yes` installs an approved-candidate skill with backup; long descriptions/missing references become
-  `pending` with optimization hints. MCP/plugin admissions are conservatively kept pending until sandbox
-  protocol/schema measurement.
+  `pending` with optimization hints. Local stdio MCP servers are sandbox-probed for real tools/schema chars;
+  local plugins get a static scan + isolated free-model smoke; oversized/unknown items stay pending.
 - `python3 -m tokensaver admission sync-policies --yes` writes an OpenCode `policies` allowlist
   (`mcp.use`, `skill.use`, `plugin.use`: deny all, then allow baseline built-ins/installed items and approved
   registry entries). Requires OpenCode >= 2.2.3; denied items are removed/not loaded even if configured.

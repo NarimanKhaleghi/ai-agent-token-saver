@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -78,10 +79,40 @@ class AdmissionGateTest(unittest.TestCase):
             m2 = admission.evaluate("skill", src, use_model=True)
             self.assertEqual(m2["decision"], "pending")
 
-    def test_mcp_is_quarantined_pending_by_default(self):
-        m = admission.evaluate("mcp", "my-server", name="my-mcp", use_model=False)
+    def test_mcp_pending_when_probe_fails(self):
+        m = admission.evaluate("mcp", "definitely-not-a-real-mcp-binary-xyz", name="my-mcp", use_model=False)
         self.assertEqual(m["decision"], "pending")
         self.assertIn("mcp.use", {p["action"] for p in admission.policy_list()})
+
+    def test_mcp_sandbox_probe_and_plugin_smoke(self):
+        server = os.path.join(self.tmp, "toy_mcp.py")
+        with open(server, "w") as f:
+            f.write("""import sys,json
+for line in sys.stdin:
+    line=line.strip()
+    if not line: continue
+    try: req=json.loads(line)
+    except Exception: continue
+    if "id" not in req: continue
+    rid=req["id"]; m=req.get("method")
+    if m=="initialize": out={"jsonrpc":"2.0","id":rid,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"toy","version":"1"}}}
+    elif m=="tools/list": out={"jsonrpc":"2.0","id":rid,"result":{"tools":[{"name":"echo","description":"Echo","inputSchema":{"type":"object"}}]}}
+    else: out={"jsonrpc":"2.0","id":rid,"error":{"code":-32601,"message":"no"}}
+    print(json.dumps(out), flush=True)
+""")
+        src = json.dumps({"command": [sys.executable, server]})
+        m = admission.evaluate("mcp", src, name="toy-mcp", use_model=False)
+        self.assertEqual(m["decision"], "approved-candidate")
+        self.assertEqual(m["footprint"]["tools_count"], 1)
+        admission.approve_capability(m["id"])
+        self.assertIn(("mcp.use", "toy-mcp", "allow"), {(p["action"], p["resource"], p["effect"]) for p in admission.policy_list()})
+        pdir = os.path.join(self.tmp, "my-plugin")
+        os.makedirs(pdir, exist_ok=True)
+        with open(os.path.join(pdir, "index.ts"), "w") as f:
+            f.write("export default {}\n")
+        with mock.patch.object(admission, "_probe_plugin", return_value={"ok": True, "returncode": 0}):
+            mp = admission.evaluate("plugin", pdir, name="my-plugin", use_model=False)
+        self.assertEqual(mp["decision"], "approved-candidate")
 
 
 if __name__ == "__main__":

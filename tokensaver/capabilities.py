@@ -163,6 +163,11 @@ class MCPStdio:
         self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         return r
 
+    def describe(self) -> dict:
+        init = self.initialize()
+        tools = list(self.request("tools/list").get("result", {}).get("tools", []))
+        return {"initialize": init.get("result", {}), "tools": tools}
+
     def list_tools(self) -> list[dict]:
         self.initialize()
         return list(self.request("tools/list").get("result", {}).get("tools", []))
@@ -170,6 +175,34 @@ class MCPStdio:
     def call_tool(self, name: str, arguments: dict) -> Any:
         self.initialize()
         return self.request("tools/call", {"name": name, "arguments": arguments}).get("result")
+
+
+def probe_mcp(command: list[str], timeout: float = 15.0) -> dict:
+    """Run a stdio MCP server in a scrubbed temp HOME and return its real tool footprint."""
+    import tempfile, shutil
+    tmp = tempfile.mkdtemp(prefix="ts-mcp-probe-")
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tmp,
+           "XDG_CONFIG_HOME": os.path.join(tmp, ".config"),
+           "XDG_DATA_HOME": os.path.join(tmp, ".local", "share"),
+           "LANG": os.environ.get("LANG", "C.UTF-8")}
+    try:
+        with MCPStdio(command, timeout=timeout, env=env) as c:
+            d = c.describe()
+        tools = d["tools"]
+        schemas = [json.dumps(t, ensure_ascii=False) for t in tools]
+        init = d.get("initialize") or {}
+        return {
+            "ok": True,
+            "tools_count": len(tools),
+            "schema_chars_total": sum(len(x) for x in schemas),
+            "max_tool_schema_chars": max((len(x) for x in schemas), default=0),
+            "server_instructions_chars": len(str(init.get("instructions") or "")),
+            "tools": [{"name": t.get("name"), "schema_chars": len(x)} for t, x in zip(tools, schemas)],
+        }
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:200]}"}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def mcp_list(command: list[str], timeout: float = 30.0) -> list[dict]:

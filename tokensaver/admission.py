@@ -12,9 +12,10 @@ import json
 import os
 import re
 import shutil
+import shlex
 from typing import Any
 
-from . import backup, bench, config, jsonc
+from . import backup, bench, capabilities, config, jsonc
 
 SECRET_RE = re.compile(
     r"(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
@@ -195,6 +196,53 @@ def _model_review(manifest: dict, model: str, timeout: int = 90) -> dict:
             bench.cleanup_isolated(iso)
 
 
+def _parse_mcp_command(source: str) -> list[str] | None:
+    raw = source.strip()
+    if raw.startswith("{"):
+        try:
+            j = json.loads(raw)
+            c = j.get("command")
+            if isinstance(c, list) and c:
+                return [str(x) for x in c]
+            if isinstance(c, str) and c.strip():
+                return shlex.split(c)
+        except Exception:
+            return None
+    if raw.startswith(("http://", "https://")):
+        return None
+    if raw.startswith("cmd:"):
+        raw = raw[4:].strip()
+    try:
+        return shlex.split(raw) if raw else None
+    except ValueError:
+        return None
+
+
+def _probe_plugin(path: str) -> dict:
+    """Smoke-load a local plugin in an isolated HOME with a zero-cost free model."""
+    iso = None
+    try:
+        iso = bench.make_isolated_home(profile=None, label="plugin-probe", copy_db=False)
+        cfgp = os.path.join(iso["env"]["XDG_CONFIG_HOME"], "opencode", "opencode.json")
+        with open(cfgp) as f:
+            d = json.load(f)
+        d["plugins"] = [p for p in (d.get("plugins") or []) if not isinstance(p, dict) or p.get("package") != path]
+        d["plugins"].append({"package": os.path.abspath(path)})
+        with open(cfgp, "w") as f:
+            json.dump(d, f, indent=2)
+        work = os.path.join(iso["root"], "work")
+        os.makedirs(work, exist_ok=True)
+        r = bench.run_prompt(iso["env"], work, "Reply with exactly: PLUGIN_PROBE_OK", "opencode/deepseek-v4.1-flash-free#low", timeout=60)
+        ok = r.get("returncode") == 0 and "PLUGIN_PROBE_OK" in str(r.get("text") or "")
+        return {"ok": ok, "returncode": r.get("returncode"), "tokens": r.get("tokens"),
+                "error": None if ok else (str(r.get("stderr_tail") or r.get("errors") or "")[:200])}
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:160]}"}
+    finally:
+        if iso:
+            bench.cleanup_isolated(iso)
+
+
 def evaluate(kind: str, source: str, name: str | None = None, scope: str = "global",
              use_model: bool = True, review_model: str | None = None, timeout: int = 90) -> dict:
     """Quarantine + statically analyze a candidate and decide pending/rejected/approved-candidate."""
@@ -267,17 +315,76 @@ def evaluate(kind: str, source: str, name: str | None = None, scope: str = "glob
                 manifest["footprint"] = _footprint(text_all, "", 0)
             else:
                 manifest["footprint"] = _footprint(text_all, "", 0)
-        else:
-            # MCP/plugin: no execution in the gate; register spec for policy/review.
+        elif kind == "mcp":
             manifest["spec"] = source
-            manifest["footprint"] = {"description_chars": None, "note": "MCP/plugin footprint must be measured after sandbox install; gate keeps it denied by policy until approved"}
-            manifest["warnings"].append("MCP/plugin requires sandbox protocol/schema measurement before global approval")
-            manifest["reasons"].append("pending sandbox measurement")
+            cmd = _parse_mcp_command(source)
+            if not cmd:
+                manifest["footprint"] = {"note": "remote/unknown MCP needs manual sandbox protocol probe"}
+                manifest["reasons"].append("pending sandbox protocol/schema measurement")
+            else:
+                try:
+                    probe = capabilities.probe_mcp(cmd)
+                except Exception as e:
+                    probe = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:160]}"}
+                manifest["sandbox"] = probe
+                if probe.get("ok"):
+                    manifest["footprint"] = {
+                        "tools_count": probe.get("tools_count"),
+                        "schema_chars_total": probe.get("schema_chars_total"),
+                        "schema_tokens_est_per_step": round((probe.get("schema_chars_total") or 0) / 4),
+                        "max_tool_schema_chars": probe.get("max_tool_schema_chars"),
+                        "server_instructions_chars": probe.get("server_instructions_chars"),
+                    }
+                    if (probe.get("tools_count") or 0) > 40 or (probe.get("schema_chars_total") or 0) > 30000 or (probe.get("server_instructions_chars") or 0) > 4000:
+                        manifest["reasons"].append("MCP footprint exceeds per-step thresholds; prefer CLI/subset/project-scope")
+                        manifest["optimization"].append("filter tools, reduce schema/instructions, or use an ephemeral CLI capability")
+                    if (probe.get("tools_count") or 0) == 0:
+                        manifest["reasons"].append("MCP exposes no tools; component ineffective")
+                else:
+                    manifest["reasons"].append("MCP sandbox probe failed: " + str(probe.get("error"))[:160])
+                    manifest["warnings"].append("MCP cannot be measured in scrubbed sandbox (may need auth/network)")
+        else:  # plugin / agent file fallback
+            manifest["spec"] = source
+            if os.path.isdir(source) or os.path.isfile(source):
+                try:
+                    src_files = _files_in(source)[:80]
+                    total = 0
+                    for src in src_files:
+                        try:
+                            size = os.path.getsize(src)
+                            total += size
+                            if size < 2_000_000:
+                                txt = open(src, errors="ignore").read()
+                                sc = _scan_text(txt)
+                                manifest["blockers"].extend(f"{os.path.relpath(src, source)}: {x}" for x in sc["blockers"])
+                        except OSError:
+                            pass
+                    manifest["footprint"] = {"files": len(src_files), "bytes": total}
+                except Exception as e:
+                    manifest["warnings"].append(f"plugin static scan warning: {type(e).__name__}")
+                if kind == "plugin":
+                    try:
+                        probe = _probe_plugin(source)
+                    except Exception as e:
+                        probe = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:160]}"}
+                    manifest["sandbox"] = probe
+                    if probe.get("ok"):
+                        manifest["warnings"].append("plugin passed isolated smoke; review manifest/metrics before global scope")
+                    else:
+                        manifest["reasons"].append("plugin sandbox smoke failed: " + str(probe.get("error"))[:160])
+                        manifest["warnings"].append("plugin smoke unavailable/failed (may need config/network)")
+            else:
+                manifest["reasons"].append("pending sandbox measurement (package not a local path)")
     except Exception as e:
         manifest["blockers"].append(f"evaluation error: {type(e).__name__}: {str(e)[:160]}")
     if manifest["blockers"]:
         manifest["decision"] = "rejected"
-    elif kind in ("mcp", "plugin") or "needs optimization/review before global install" in manifest["reasons"]:
+    elif kind in ("mcp", "plugin"):
+        if manifest["reasons"]:
+            manifest["decision"] = "pending"
+        else:
+            manifest["decision"] = "approved-candidate"
+    elif "needs optimization/review before global install" in manifest["reasons"]:
         manifest["decision"] = "pending"
     else:
         manifest["decision"] = "approved-candidate"
@@ -323,7 +430,7 @@ def _review_model() -> str:
     try:
         with open(lp) as f:
             local = json.load(f)
-        m = local.get("quality_model") or local.get("default_model")
+        m = local.get("review_model")
         if isinstance(m, str) and m:
             return m
     except Exception:

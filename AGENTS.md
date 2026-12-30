@@ -60,5 +60,5 @@ python3 scripts/check_privacy.py .
 
 Never commit credentials, `local/`, `local-profile.json`, `auth.json`, service secrets, reports with private
 paths, or `/home/<user>` absolute paths. `scripts/check_privacy.py` is enforced by CI. Keep the repo MIT
-licensed; original code only — do not copy code from other optimizers (Headroom, DCP, Sleev, OmniRoute) into
+licensed; original code only — do not copy code from other optimizers into
 this package without checking license compatibility and attribution.

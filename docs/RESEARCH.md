@@ -50,15 +50,7 @@ maintainers do not have to rediscover it. Re-verify before acting: model catalog
 
 ## Candidate external tools (research decisions)
 
-- **OmniRoute** (https://github.com/cheaper-inference/OmniRoute, docs https://omniroute.hagicode.com):
-  self-hosted OpenAI-compatible gateway with dashboard, provider catalog, compression engines (RTK, Caveman,
-  stacked, OmniGlyph) and optional OpenCode V2 plugin. Maintainer issue #10462 says an `opencode-go` provider
-  was added (v3.8.27+), but Go's validated gateway list does not name OmniRoute; treat as unverified until
-  end-to-end tests pass (`x-opencode-session` stability, streaming/tool calls, cache effects, usage
-  reconciliation). Security: loopback bind, `REQUIRE_API_KEY=true`, encrypted credentials, pinned release.
-  Decision for this repo: keep OmniRoute optional; our native V2 plugin implements the useful context
-  compaction without a proxy hop, preserving WebSocket transport and session identity.
-- **RTK** (https://github.com/rtk-ai/rtk, OmniRoute RTK docs): command-aware test/build/git output filtering.
+- **RTK** (https://github.com/rtk-ai/rtk): command-aware test/build/git output filtering.
   Treat vendor percentages as claims; must preserve exit code, failing assertions, stack frames and paths. Not
   enabled here as a second compressor on top of the native plugin.
 - **Headroom** (https://github.com/headroomlabs-ai/headroom, Apache-2.0; docs
@@ -105,11 +97,6 @@ maintainers do not have to rediscover it. Re-verify before acting: model catalog
   OpenCode 2.7.0 session (rc 0, no stderr). Not installed live: AGPL license, duplicate/competing pruning layer,
   and extra peer-version coupling; no end-to-end pruning benchmark was run.
 - **Sleev:** closed-source; cannot be independently audited/tested here; excluded by policy.
-- **OmniRoute 3.8.56:** installed in a disposable `~/.cache` lab (1,353 packages, 4m, `--ignore-scripts`);
-  CLI `--version` printed 3.8.56 and `compression --help` / `context-eng --help` worked. A live gateway/server
-  test was not run (would need a dedicated port/profile and provider routing); not enabled live — native
-  remains default and proxy-end-to-end routing is a separate explicit experiment.
-
 ## Benchmark evidence (this package)
 
 See `docs/BENCHMARKS.md` for the synthetic `log_canary` result: `balanced` reduced total input tokens by ~51%

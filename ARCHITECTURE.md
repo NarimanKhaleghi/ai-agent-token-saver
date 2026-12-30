@@ -16,7 +16,7 @@ tokensaver CLI (Python stdlib only)
   ├─ freepool.py   live free-model registry, privacy/region gates, health lanes, probe cache
   ├─ bench.py      isolated HOME benchmark runner + Go allowance circuit breaker
   ├─ audit.py      read-only footprint inventory (MCP schemas, skills, instructions, processes, quota)
-  └─ cli.py        status/quota/backup/rollback/validate/install/apply-local/uninstall/repair/freepool/models/audit/bench/quality
+  └─ cli.py        status/quota/backup/rollback/validate/install/apply-local/uninstall/repair/freepool/models/audit/bench/admission/capabilities/doctor
 ```
 
 ## Plugin hooks (OpenCode V2 `@opencode/plugin` 2.7.0 API)
@@ -59,5 +59,5 @@ previous owned entries first (preserving any user-modified ones), then applying 
 - Public repo: generic code, profiles, synthetic benchmark fixtures only.
 - Private local profile: `~/.config/opencode-tokensaver/local-profile.json` or
   `$XDG_DATA_HOME/opencode-tokensaver/local-profile.json` (mode 0600). Contains machine-specific choices
-  (default/quality models, agent thresholds, free-pool policy). Never committed (`.gitignore`).
+  (default model, agent thresholds, free-pool policy). Never committed (`.gitignore`).
 - Reports and backups live under `$XDG_DATA_HOME/opencode-tokensaver/` (0700) and are never in git.
