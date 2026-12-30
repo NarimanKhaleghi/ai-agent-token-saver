@@ -1,0 +1,9 @@
+[Unit]
+Description=Tokensaver read-only update check
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env python3 -m tokensaver updates --json
+WorkingDirectory=<path-to-opencode-tokensaver>
+StandardOutput=append:%h/.local/share/opencode-tokensaver/logs/updates.log
+StandardError=append:%h/.local/share/opencode-tokensaver/logs/updates.log

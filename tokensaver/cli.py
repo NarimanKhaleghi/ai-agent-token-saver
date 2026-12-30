@@ -11,6 +11,7 @@ from . import audit as audit_mod
 from . import diagnostics as diag_mod
 from . import updates as updates_mod
 from . import panel as panel_mod
+from . import doctor as doctor_mod
 from . import backup, config, freepool, guard as guard_mod, installer, managed, profiles, quota
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -72,14 +73,32 @@ def cmd_rollback(a):
 
 
 def cmd_validate(a):
-    p = profiles.load_profile(a.profile)
+    name = a.profile
+    if os.path.isfile(name):
+        p = profiles.load_profile(name)
+    else:
+        runtime_p = os.path.join(config.runtime_dir(), "profiles", f"{name}.json")
+        if os.path.isfile(runtime_p):
+            p = json.load(open(runtime_p))
+            profiles.validate_profile(p)
+        elif name == "local":
+            local = _load_local_profile()
+            if not local:
+                raise SystemExit("local profile not found")
+            p, _ = installer.effective_profile(local.get("base_profile") or local.get("profile") or "balanced", local)
+        else:
+            p = profiles.load_profile(name)
     print(f"valid profile: {p['name']}")
     return 0
 
 
 def cmd_install(a):
     local = None
-    if a.local_profile:
+    if getattr(a, "from_saved_profile", False):
+        local = _load_local_profile()
+        if local is None:
+            raise SystemExit("saved local profile not found")
+    elif a.local_profile:
         local = json.load(open(a.local_profile))
     elif a.use_local:
         local = _load_local_profile()
@@ -141,6 +160,25 @@ def cmd_freepool(a):
         except Exception:
             pass
     reg = freepool.build_registry(fp_settings, offline=a.offline)
+    if getattr(a, "probe", False):
+        ids = [x.strip() for x in (getattr(a, "ids", None) or "").split(",") if x.strip()]
+        probe_res = freepool.probe_models(fp_settings, ids=ids or None, timeout=getattr(a, "timeout", 90) or 90)
+        reg = probe_res["registry"]
+        if not a.json:
+            print(f"probed: {len(probe_res['probed'])} model(s): {probe_res['probed']}")
+    if getattr(a, "apply", False):
+        lp = config.local_profile_file()
+        if not os.path.isfile(lp):
+            raise SystemExit("local profile not found for --apply")
+        diff = freepool.apply_helper_model(lp, reg, data_scope="public")
+        local = json.load(open(lp))
+        res = installer.apply_profile(local.get("base_profile") or local.get("profile") or "balanced",
+                                      local_profile=local, yes=True, repo_root=REPO_ROOT)
+        diff["installed"] = res.get("status")
+        if a.json:
+            _print(diff, True)
+        else:
+            print(f"helper model: {diff['previous']} -> {diff['model']} (installed={diff.get('installed')})")
     if a.json:
         _print(reg, True)
     else:
@@ -172,6 +210,9 @@ def cmd_models(a):
                 return None if price else 0.0
             # monthly allowance consumed by $price of API usage, in percent
             return round(price / cap * 100, 3)
+        multipliers = (m.get("cost") or {}).get("multipliers") or []
+        factors = [float(x.get("factor")) for x in multipliers if isinstance(x, dict) and isinstance(x.get("factor"), (int, float))]
+        max_factor = max(factors) if factors else 1.0
         rows.append({
             "id": m["id"], "context": (m.get("limit") or {}).get("context"),
             "price_in": pin, "price_cache_read": pcache, "price_out": pout,
@@ -179,19 +220,22 @@ def cmd_models(a):
             "pct_monthly_per_1m_in": pct(pin),
             "pct_monthly_per_1m_cache_read": pct(pcache),
             "pct_monthly_per_1m_out": pct(pout),
+            "multiplier_max": max_factor,
+            "pct_monthly_per_1m_in_worst": (round(pct(pin) * max_factor, 3) if pct(pin) is not None else None),
             "training": go.get("training"), "zdr": go.get("zdr"),
             "limited_regions": go.get("limited_regions"),
             "effort": ((m.get("capabilities") or {}).get("reasoning") or {}).get("effort"),
             "tools": bool(((m.get("capabilities") or {}).get("tools") or {}).get("supported")),
         })
-    rows.sort(key=lambda r: (r["pct_monthly_per_1m_in"] if r["pct_monthly_per_1m_in"] is not None else 999, r["id"]))
+    rows.sort(key=lambda r: (r["pct_monthly_per_1m_in_worst"] if r["pct_monthly_per_1m_in_worst"] is not None else 999, r["id"]))
     if a.json:
         _print(rows, True)
     else:
-        print(f"{'id':28} {'in$':>6} {'cache$':>7} {'out$':>6} {'cap$':>5} {'%Mo/1M in':>9} {'%Mo/1M cache':>12} {'%Mo/1M out':>10} {'train':>5} {'limReg':>6}")
+        print(f"{'id':28} {'in$':>6} {'cache$':>7} {'out$':>6} {'cap$':>5} {'%Mo/1M in':>9} {'%Mo/1M cache':>12} {'%Mo/1M out':>10} {'mult':>4} {'%worst-in':>9} {'train':>5} {'limReg':>6}")
         for r in rows:
             print(f"{r['id']:28} {str(r['price_in']):>6} {str(r['price_cache_read']):>7} {str(r['price_out']):>6} {str(r['go_monthly_usd']):>5} "
-                  f"{str(r['pct_monthly_per_1m_in']):>9} {str(r['pct_monthly_per_1m_cache_read']):>12} {str(r['pct_monthly_per_1m_out']):>10} {str(r['training']):>5} {str(r['limited_regions']):>6}")
+                  f"{str(r['pct_monthly_per_1m_in']):>9} {str(r['pct_monthly_per_1m_cache_read']):>12} {str(r['pct_monthly_per_1m_out']):>10} "
+                  f"{r['multiplier_max']:>4.1f} {str(r['pct_monthly_per_1m_in_worst']):>9} {str(r['training']):>5} {str(r['limited_regions']):>6}")
     if a.save:
         os.makedirs(os.path.dirname(a.save), mode=0o700, exist_ok=True)
         with open(a.save, "w") as f:
@@ -258,9 +302,13 @@ def cmd_quality(a):
     if not a.yes:
         print("DRY RUN: would set model ->", local["quality_model"], "(current:", st["previous"], ")")
         return 0
+    if prev == local["quality_model"]:
+        print("model already set to", local["quality_model"])
+        return 0
     backup.create_backup()
     tmp = cfg_file + ".tokensaver.tmp"
-    open(tmp, "w").write(new_text)
+    with open(tmp, "w") as f:
+        f.write(new_text)
     os.chmod(tmp, 0o600)
     os.replace(tmp, cfg_file)
     with open(p, "w") as f:
@@ -310,6 +358,49 @@ def cmd_guard(a):
     return 0
 
 
+def cmd_doctor(a):
+    res = doctor_mod.run()
+    if a.json:
+        _print(res, True)
+    else:
+        for c in res["checks"]:
+            mark = "OK  " if c["ok"] else ("FAIL" if c.get("critical") else "WARN")
+            print(f"{mark} {c['name']}: {c['detail']}")
+        print("doctor:", "OK" if res["ok"] else "ISSUES")
+    return 0 if res["ok"] else 1
+
+
+def cmd_bypass(a):
+    if a.action == "off":
+        local = _load_local_profile()
+        if not local:
+            raise SystemExit("local profile not found")
+        base = local.get("base_profile") or local.get("profile") or "balanced"
+        res = installer.apply_profile(base, local_profile=local, yes=a.yes, repo_root=REPO_ROOT)
+        label = "optimizer restored"
+    else:
+        res = installer.apply_profile("observe", yes=a.yes, repo_root=REPO_ROOT)
+        label = "bypass (observe) enabled"
+    if not a.yes:
+        print("DRY RUN — add --yes to apply")
+    print(label, "->", res.get("status"), "profile=", res.get("profile"))
+    return 0
+
+
+def cmd_upgrade(a):
+    from . import upgrade
+    res = upgrade.run(yes=a.yes, version=a.version, timeout=a.timeout)
+    print(json.dumps(res, indent=2, ensure_ascii=False))
+    return 0 if res.get("ok") else 1
+
+
+def cmd_tune(a):
+    from . import tune
+    res = tune.propose()
+    print(json.dumps(res, indent=2, ensure_ascii=False))
+    return 0
+
+
 def cmd_bench(a):
     from . import bench
     return bench.main_from_args(a)
@@ -324,11 +415,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("backup"); p.add_argument("--include", action="append", default=[]); p.set_defaults(func=cmd_backup)
     p = sub.add_parser("rollback"); p.add_argument("--backup-dir"); p.add_argument("--target-prefix"); p.add_argument("--dry-run", action="store_true"); p.set_defaults(func=cmd_rollback)
     p = sub.add_parser("validate"); p.add_argument("profile"); p.set_defaults(func=cmd_validate)
-    p = sub.add_parser("install"); p.add_argument("--profile", default="observe"); p.add_argument("--local-profile"); p.add_argument("--use-local", action="store_true"); p.add_argument("--yes", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_install, use_local=False, local_profile=None)
+    p = sub.add_parser("install"); p.add_argument("--profile", default="observe"); p.add_argument("--local-profile"); p.add_argument("--use-local", action="store_true"); p.add_argument("--from-saved-profile", action="store_true"); p.add_argument("--yes", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_install, use_local=False, local_profile=None, from_saved_profile=False)
     p = sub.add_parser("apply-local"); p.add_argument("--local-profile"); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_apply_local)
     p = sub.add_parser("uninstall"); p.add_argument("--yes", action="store_true"); p.add_argument("--purge-data", action="store_true"); p.set_defaults(func=cmd_uninstall)
     p = sub.add_parser("repair"); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_repair)
-    p = sub.add_parser("freepool"); p.add_argument("--json", action="store_true"); p.add_argument("--offline", action="store_true"); p.set_defaults(func=cmd_freepool)
+    p = sub.add_parser("freepool"); p.add_argument("--json", action="store_true"); p.add_argument("--offline", action="store_true"); p.add_argument("--probe", action="store_true"); p.add_argument("--ids", default=""); p.add_argument("--timeout", type=int, default=90); p.add_argument("--apply", action="store_true"); p.set_defaults(func=cmd_freepool)
     p = sub.add_parser("models"); p.add_argument("--json", action="store_true"); p.add_argument("--save"); p.set_defaults(func=cmd_models)
     p = sub.add_parser("panel"); p.add_argument("--host", default="127.0.0.1"); p.add_argument("--port", type=int, default=47800); p.set_defaults(func=cmd_panel)
     p = sub.add_parser("updates"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_updates)
@@ -337,6 +428,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("quality"); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_quality)
     p = sub.add_parser("default-model"); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_default_model)
     p = sub.add_parser("guard"); p.add_argument("--enforce", action="store_true"); p.add_argument("--list-tombstones", action="store_true"); p.set_defaults(func=cmd_guard)
+    p = sub.add_parser("doctor"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_doctor)
+    p = sub.add_parser("bypass"); p.add_argument("action", choices=["on", "off"]); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_bypass)
+    p = sub.add_parser("upgrade-opencode"); p.add_argument("--version"); p.add_argument("--timeout", type=int, default=600); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_upgrade)
+    p = sub.add_parser("tune"); p.add_argument("--propose", action="store_true"); p.set_defaults(func=cmd_tune)
     p = sub.add_parser("bench"); p.add_argument("--task", default="log_canary"); p.add_argument("--model"); p.add_argument("--profile"); p.add_argument("--max-rolling-increase", type=float, default=35.0); p.add_argument("--json", action="store_true"); p.add_argument("--save"); p.add_argument("--dry-run", action="store_true"); p.set_defaults(func=cmd_bench)
     return ap
 

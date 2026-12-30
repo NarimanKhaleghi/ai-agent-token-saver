@@ -55,7 +55,7 @@ python3 -m tokensaver audit
 Other entry points:
 
 ```bash
-./bin/tokensaver <cmd> ...        # status, quota, audit, freepool, models, bench, quality, ...
+./bin/tokensaver <cmd> ...        # status, doctor, quota, audit, freepool, models, bench, quality, bypass, tune, upgrade-opencode, ...
 ./rollback.sh                     # restore the latest snapshot
 python3 uninstall.py              # dry-run removal (add --yes to remove)
 python3 uninstall.py --yes --purge-data   # also remove reports/backups (explicit)
@@ -87,17 +87,21 @@ models only, by a compact summary containing:
 - a hard summary size cap.
 
 The original is always the complete output (when OpenCode exposes `fullOutputPath`, the plugin reads from there,
-so lines beyond OpenCode's own truncation window remain retrievable). The model retrieves missing details with
-its existing `read` tool (`offset`/`limit`) or `sed -n`; **no new tool schema is added**.
+so lines beyond OpenCode's own truncation window remain retrievable). Storage is atomic and hash-verified before
+a pointer is emitted; if the exact original cannot be written and verified, the plugin leaves the output
+untouched. Old originals are cleaned up after `store_retention_hours` (default 72h, also checked hourly while the
+plugin is active). The model retrieves missing details with its existing `read` tool (`offset`/`limit`) or
+`sed -n`; **no new tool schema is added**.
 
 L2 runs in the `context` hook on old tool results only (outside the protected recent-turn window). The
 replacement is a pure function of the original content hash, so identical history always produces identical
-bytes — prompt-cache prefixes stay stable.
+bytes. Note that replacing a message in the middle of a conversation can still invalidate a provider cache from
+that point onward once; cost/cache effects must be measured on real multi-turn sessions (see docs/BENCHMARKS.md).
 
-Hard protections: no shaping of code, `diff --git`, valid JSON, reasoning blocks, tool-call pairs, cache hints,
-or anything matching secret patterns (API keys, tokens, private key headers). Any internal error is caught and
-the original request/result is left untouched (fail-open); the only exception is the privacy/secret check which
-causes compaction to be skipped (fail-safe).
+Hard protections: no shaping of code, `diff --git`, valid JSON, YAML/TOML/CSS/HTML/XML, reasoning blocks,
+tool-call pairs, cache hints, or anything matching secret patterns (API keys, tokens, private key headers). Any
+internal error is caught and the original request/result is left untouched (fail-open); the privacy/secret check
+skips compaction (fail-safe).
 
 ## Durability across OpenCode upgrades and reinstall
 
@@ -105,12 +109,17 @@ causes compaction to be skipped (fail-safe).
   config directories. OpenCode only gets one plugin entry, one instructions path and one skills path (plus the
   profile's optional keys).
 - Profiles set `update: "notify"` (unless your profile says otherwise) so OpenCode does not silently upgrade
-  itself mid-workflow. Upgrade deliberately, then run `python3 -m tokensaver repair` if an entry vanished.
-- The plugin validates `ctx.app.version` and hook availability in `setup()`. On an incompatible future API it
-  prints a warning and becomes a no-op pass-through; requests are never blocked.
+  itself mid-workflow. `python3 -m tokensaver upgrade-opencode` is a backup-first wrapper around the official
+  `opencode upgrade` command with an isolated post-upgrade config probe; `python3 -m tokensaver repair --yes`
+  restores missing runtime files and managed config entries (including from the newest snapshot if the config
+  file disappeared). `python3 -m tokensaver doctor` reports health checks.
+- The plugin checks hook availability in `setup()`. On a missing future API it prints a warning and becomes a
+  no-op pass-through; all handlers are fail-open and requests are never blocked.
 - After deleting and reinstalling OpenCode, reinstall tokensaver with one command:
-  `python3 install.py --profile balanced --yes` (or `python3 -m tokensaver apply-local --yes` for a private
-  local profile stored outside the repo).
+  `python3 install.py --profile balanced --yes`, `python3 install.py --from-saved-profile --yes`, or
+  `python3 -m tokensaver apply-local --yes` for a private local profile stored outside the repo.
+- `python3 -m tokensaver bypass on|off --yes` temporarily switches between the optimized local profile and the
+  pass-through observe profile; `tune --propose` prints deterministic threshold proposals without applying them.
 
 ## Tombstone guard and diagnostics
 
@@ -118,8 +127,11 @@ causes compaction to be skipped (fail-safe).
   token/cache totals, compaction counts, tool-result footprint) without external services.
 - For private deployments that removed heavy components, `python3 -m tokensaver guard --enforce` keeps a
   `tombstones.json` list enforced: removed MCP servers/providers/skills/paths cannot silently reappear through
-  auto-sync or updates. Explicit restoration remains a manual decision. A sample user timer can run it every
-  10 minutes (`maintenance/tokensaver-guard.*`).
+  auto-sync or updates. It only touches named tombstone items: newly added MCP servers and user-created skills
+  are preserved, shared directories are never deleted wholesale, and mutated configs/removed items are copied
+  into a private `guard-archive/` first. Explicit restoration remains a manual decision. A sample user timer can
+  run it every 10 minutes (`maintenance/tokensaver-guard.*`). Opt-in templates for weekly free-model probes and
+  read-only update checks live in `maintenance/` too (never auto-apply or install anything).
 
 ## Optional read-only panel
 
@@ -136,12 +148,15 @@ Go accounts and the local `opencode models` listing), classifies each free model
 - tool support and context size,
 - `training` / `zdr` metadata when available (unknown data-use terms are treated as `public-only`),
 - `limited_regions` (restricted models are excluded and never bypassed),
-- health/cooldowns (for custom local free lanes).
+- health/cooldowns from isolated probes (`freepool --probe` runs public text, canary-extraction and tool-write
+  probes and stores evidence in `free-probes.json`; failed/rate-limited models get a cooldown).
 
 A private profile can add agents such as `tokensaver-light` (see `profiles/` and
 `config/project-snippets/`) to delegate bounded light/public work to a healthy free model. `allow_training`
 can be `off` (default), `public-only`, or `all`; the last option must only be chosen after reviewing the
-provider's current data-use terms.
+provider's current data-use terms. `freepool --apply` updates the helper agent only when a healthy model exists
+and re-applies via the normal managed path (backup + dry-run-capable). Free-tier agents are intended only for
+public/bounded packets; never paste private code or secrets into them.
 
 ## Benchmarking
 

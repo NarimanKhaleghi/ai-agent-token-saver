@@ -84,6 +84,31 @@ describe("plugin", () => {
     expect(t2.result.content).toBe(diff)
   })
 
+  test("public helper agent gets secret redaction before provider", () => {
+    const fakeKey = "sk-" + "b".repeat(24)
+    const ev: any = contextEvent(undefined, [{ role: "user", content: [{ type: "text", text: `task key=${fakeKey}` }] }])
+    ev.agent = "tokensaver-light"
+    hooks["session:context"](ev)
+    expect(JSON.stringify(ev.messages)).not.toContain(fakeKey)
+    expect(JSON.stringify(ev.messages)).toContain("[tokensaver:secret-redacted]")
+    const lines = fs.readFileSync(path.join(dataDir, "metrics/requests.jsonl"), "utf8").trim().split("\n")
+    const rec = JSON.parse(lines[lines.length - 1])
+    expect(rec.privacy_redactions).toBe(1)
+  })
+
+  test("L1 skips structured YAML/HTML-like text", () => {
+    const ev = contextEvent()
+    hooks["session:context"](ev)
+    const yaml = Array.from({ length: 300 }, (_, i) => `field_${i}: value_${i}`).join("\n")
+    const t1: any = { tool: "shell", status: "completed", sessionID: "ses_test", result: { content: yaml, metadata: {} } }
+    hooks["tool:execute.after"](t1)
+    expect(t1.result.content).toBe(yaml)
+    const html = "<!doctype html>\n<html>\n" + Array.from({ length: 300 }, (_, i) => `<div>row ${i}</div>`).join("\n")
+    const t2: any = { tool: "shell", status: "completed", sessionID: "ses_test", result: { content: html, metadata: {} } }
+    hooks["tool:execute.after"](t2)
+    expect(t2.result.content).toBe(html)
+  })
+
   test("L2 history CCR replaces old large tool results deterministically and keeps recent", () => {
     const bigOld = Array.from({ length: 300 }, (_, i) => `old output ${i} ` + "a".repeat(80)).join("\n")
     const bigRecent = Array.from({ length: 300 }, (_, i) => `recent output ${i} ` + "b".repeat(80)).join("\n")

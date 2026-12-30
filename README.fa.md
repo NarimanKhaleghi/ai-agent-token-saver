@@ -52,20 +52,24 @@ python3 -m tokensaver audit
 
 - کد و پروفایل‌ها در `~/.local/share/opencode-tokensaver/runtime/` خارج از پوشه‌های بستهٔ OpenCode نگهداری
   می‌شوند.
-- پروفایل‌ها `update: "notify"` می‌گذارند تا آپدیت خودکار بی‌خبر رخ ندهد؛ بعد از آپدیت دستی دستور
-  `python3 -m tokensaver repair` اتصال‌ها را برمی‌گرداند.
-- اگر API نسخهٔ آینده عوض شود، پلاگین در `setup()` آن را تشخیص می‌دهد و بدون خطا به حالت عبور مستقیم
+- پروفایل‌ها `update: "notify"` می‌گذارند تا آپدیت خودکار بی‌خبر رخ ندهد؛
+  `python3 -m tokensaver upgrade-opencode` پوششی امن (بکاپ + آپدیت رسمی + تست ایزوله) است و
+  `python3 -m tokensaver repair --yes` فایل‌های runtime و اتصال‌های managed را برمی‌گرداند.
+- اگر API نسخهٔ آینده عوض شود، پلاگین در `setup()` نبود hookها را تشخیص می‌دهد و بدون خطا به حالت عبور مستقیم
   (بدون تغییر درخواست‌ها) می‌رود.
 - بعد از حذف و نصب دوبارهٔ OpenCode فقط کافی است پکیج را دوباره نصب کنید:
-  `python3 install.py --profile balanced --yes` یا برای پروفایل شخصی محلی
-  `python3 -m tokensaver apply-local --yes`.
+  `python3 install.py --profile balanced --yes`، `python3 install.py --from-saved-profile --yes` یا برای پروفایل
+  شخصی محلی `python3 -m tokensaver apply-local --yes`.
+- دستورهای تشخیص/کنترل: `doctor`، `bypass on|off --yes`، `tune --propose` و `freepool --probe/--apply`.
 
 ## استخر مدل‌های رایگان و ساب‌ایجنت سبک
 
 `python3 -m tokensaver freepool` کاتالوگ زندهٔ مدل‌ها را می‌خواند و برای هر مدل رایگان `tools`، `context`،
 `training`، `zdr`، `limited_regions` و سلامت/کول‌داون را ثبت می‌کند. مدل‌های `limited_regions` مسدود و مدل‌های
-`training` فقط برای دادهٔ عمومی مجازند (تا وقتی صراحتاً سیاست عوض شود). یک پروفایل محلی می‌تواند ساب‌ایجنت
-`tokensaver-light` را با مدل رایگان سالم برای کارهای سبک و عمومی فعال کند.
+`training` فقط برای دادهٔ عمومی مجازند (تا وقتی صراحتاً سیاست عوض شود). `freepool --probe` سه آزمون ایزولهٔ
+عمومی (متن، استخراج canary و tool-write) را اجرا می‌کند و `freepool --apply` مدل سالم را با مسیر managed و بکاپ
+روی ساب‌ایجنت می‌گذارد. یک پروفایل محلی می‌تواند ساب‌ایجنت `tokensaver-light` را با مدل رایگان سالم برای
+کارهای سبک و عمومی فعال کند.
 
 ## بنچمارک و بودجهٔ سهمیه
 

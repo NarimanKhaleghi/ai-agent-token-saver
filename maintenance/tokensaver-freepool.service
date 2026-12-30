@@ -1,0 +1,9 @@
+[Unit]
+Description=Tokensaver opt-in free-model public probe (no paid calls, no auto-apply)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env python3 -m tokensaver freepool --probe
+WorkingDirectory=<path-to-opencode-tokensaver>
+StandardOutput=append:%h/.local/share/opencode-tokensaver/logs/freepool.log
+StandardError=append:%h/.local/share/opencode-tokensaver/logs/freepool.log

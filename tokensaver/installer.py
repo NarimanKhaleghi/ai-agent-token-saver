@@ -32,6 +32,7 @@ def effective_profile(profile_name: str, local_profile: dict | None = None) -> t
     base = profiles.load_profile(profile_name)
     if not local_profile:
         return base, base["name"]
+    profiles.validate_local_profile(local_profile)
     override = {}
     for key in ("plugin", "config", "free_pool", "agents"):
         if isinstance(local_profile.get(key), dict):
@@ -192,20 +193,79 @@ def uninstall(yes: bool = False, purge_data: bool = False, home: str | None = No
     return result
 
 
+def _profile_for_state(st: dict) -> dict:
+    name = st.get("profile") or "balanced"
+    p = os.path.join(config.runtime_dir(), "profiles", f"{name}.json")
+    if os.path.isfile(p):
+        prof = json.load(open(p))
+        profiles.validate_profile(prof)
+        return prof
+    if name == "local":
+        lp = config.local_profile_file()
+        if os.path.isfile(lp):
+            local = json.load(open(lp))
+            base = local.get("base_profile") or local.get("profile") or st.get("base_profile") or "balanced"
+            prof, _ = effective_profile(base, local)
+            return prof
+    return profiles.load_profile(name)
+
+
 def repair(yes: bool = False, home: str | None = None) -> dict:
     state_path = config.state_file()
     st = managed.load_state(state_path)
     if not st.get("entries"):
         return {"status": "nothing-installed"}
     cfg_file = st.get("config_file") or config.primary_config_file()
-    if not os.path.isfile(cfg_file):
-        return {"status": "config-missing", "config_file": cfg_file}
-    text = open(cfg_file).read()
+    existed = os.path.isfile(cfg_file)
+    restored_cfg = None
+    text = None
+    if existed:
+        text = open(cfg_file).read()
+    else:
+        # Prefer the newest snapshot's config file (preserves user keys) before repair.
+        for bdir in reversed(backup.list_backups()):
+            try:
+                with open(os.path.join(bdir, "manifest.json")) as mf:
+                    man = json.load(mf)
+                for e in man.get("entries", []):
+                    if e.get("type") == "file" and (e.get("source_abs") == cfg_file or e.get("source") == os.path.relpath(cfg_file, home or config.home())):
+                        cand = os.path.join(bdir, e["backup_rel"])
+                        if os.path.isfile(cand):
+                            cand_text = open(cand).read()
+                            jsonc.loads(cand_text)
+                            text = cand_text
+                            restored_cfg = cand
+                            break
+                if restored_cfg:
+                    break
+            except Exception:
+                continue
+        if text is None:
+            text = '{\n  "$schema": "https://opencode.ai/config.json"\n}\n'
+    runtime_missing = (
+        not os.path.isfile(os.path.join(config.plugin_runtime_dir(), "index.ts"))
+        or not os.path.isfile(os.path.join(config.runtime_dir(), "instructions.md"))
+        or not os.path.isdir(os.path.join(config.runtime_dir(), "skills"))
+    )
+    out = {"status": "applied" if yes else "dry-run", "config_file": cfg_file,
+           "config_existed": existed, "runtime_restore": runtime_missing}
+    if runtime_missing:
+        try:
+            prof = _profile_for_state(st)
+        except Exception as e:
+            out["status"] = "runtime-profile-missing"
+            out["error"] = str(e)
+            return out
     new_text, report = managed.repair_missing(text, st["entries"])
-    out = {"status": "applied" if yes else "dry-run", "config_file": cfg_file, "report": report}
-    if yes and new_text != text:
+    out["report"] = report
+    if not existed:
+        out["report"].append({"id": "config-file", "action": "recreated"})
+    if yes and (new_text != text or runtime_missing or not existed):
         bdir = backup.create_backup(home=home)
         out["backup_dir"] = bdir
+        if runtime_missing:
+            copy_runtime(prof, repo_root=REPO_ROOT)
+        os.makedirs(os.path.dirname(cfg_file), mode=0o700, exist_ok=True)
         tmp = cfg_file + ".tokensaver.tmp"
         with open(tmp, "w") as f:
             f.write(new_text)

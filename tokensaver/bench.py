@@ -31,7 +31,7 @@ def _copy_auth(env_home: str) -> None:
         os.chmod(dst, 0o600)
 
 
-def make_isolated_home(profile: str | None = None, label: str = "run") -> dict:
+def make_isolated_home(profile: str | None = None, label: str = "run", copy_db: bool = True) -> dict:
     """Create an isolated HOME with the user's providers/auth and optional plugin profile.
 
     Returns a dict with paths and env.  Caller should remove root when done.
@@ -103,7 +103,7 @@ def make_isolated_home(profile: str | None = None, label: str = "run") -> dict:
     # same provider credentials/cache.  The temp HOME is 0700 and removed after the run;
     # credentials are never printed or persisted outside it.
     src_db = config.opencode_db_path()
-    if os.path.isfile(src_db):
+    if copy_db and os.path.isfile(src_db):
         try:
             import sqlite3
             dst_db = os.path.join(data_dir, "opencode.db")
@@ -218,36 +218,75 @@ def build_l2_fixture(path: str) -> dict:
     return {"lines": 1800, "bytes": os.path.getsize(path), "canary": canary, "canary_line": canary_line}
 
 
-def run_l2_multiturn(models: list[str], profiles: list[str | None], timeout: int = 180) -> dict:
+def _is_paid_model(model: str) -> bool:
+    mid = model.split("/", 1)[1] if "/" in model else model
+    return not (mid.endswith("-free") or "contributor" in mid)
+
+
+def report_quota_check(snap: dict) -> tuple[float | None, float | None]:
+    if not snap or not snap.get("ok"):
+        return None, None
+    return _pct(snap, "rolling"), _pct(snap, "weekly")
+
+
+def run_l2_multiturn(models: list[str], profiles: list[str | None], timeout: int = 180,
+                      max_rolling_increase: float = 35.0, max_rolling_abs: float = 90.0,
+                      max_weekly_abs: float = 85.0) -> dict:
     start_q = _quota_snapshot()
+    start_roll, start_week = report_quota_check(start_q)
     results = []
+    aborted = None
     for model in models:
+        is_paid = _is_paid_model(model)
         for profile in profiles:
-            iso = make_isolated_home(profile=profile, label="l2bench")
-            work = os.path.join(iso["root"], "work"); os.makedirs(work)
-            fx = build_l2_fixture(os.path.join(work, "data.txt"))
-            sid = None
-            turns = []
-            prompts = [
-                "Use the read tool to read the entire file data.txt in the current directory (one call) and then reply exactly: READ_DONE",
-                "Reply with exactly: TURN_TWO",
-                "Using the conversation context and tools, find the exact `value=` on the audit-marker line inside data.txt (it is near the middle). Reply with exactly that value and nothing else.",
-            ]
-            for prompt in prompts:
-                r = run_prompt_continue(iso["env"], work, prompt, model, session_id=sid, timeout=timeout)
-                sid = r.get("session_id") or sid
-                turns.append({"tokens": r.get("tokens"), "steps": r.get("steps"), "rc": r.get("returncode"), "text_tail": (r.get("text") or "")[-120:], "errors": r.get("errors")})
-                if r.get("returncode") != 0:
+            q_before = _quota_snapshot()
+            roll, week = report_quota_check(q_before)
+            if is_paid:
+                if roll is None or week is None:
+                    aborted = "quota unavailable for paid run; blocked by fail-closed circuit breaker"
                     break
-            score = {"pass": fx["canary"] in (turns[-1].get("text_tail") or ""), "canary": fx["canary"], "canary_line": fx["canary_line"]}
-            metrics = {}
-            mfile = os.path.join(iso["ts_data"], "metrics", "requests.jsonl")
-            if os.path.isfile(mfile):
-                recs = [json.loads(l) for l in open(mfile) if l.strip()]
-                metrics = {"requests": len(recs), "msg_chars": [x.get("msg_chars") for x in recs]}
-            results.append({"model": model, "profile": profile or "none", "fixture": fx, "turns": turns, "score": score, "plugin_metrics": metrics})
-            cleanup_isolated(iso)
+                if start_roll is None or start_week is None:
+                    aborted = "start quota unavailable; paid run blocked by fail-closed circuit breaker"
+                    break
+                if roll >= start_roll + max_rolling_increase or roll >= max_rolling_abs or week >= max_weekly_abs:
+                    aborted = f"quota circuit breaker: rolling={roll}% (start {start_roll}%), weekly={week}%"
+                    break
+            iso = None
+            try:
+                iso = make_isolated_home(profile=profile, label="l2bench")
+                work = os.path.join(iso["root"], "work"); os.makedirs(work)
+                fx = build_l2_fixture(os.path.join(work, "data.txt"))
+                sid = None
+                turns = []
+                prompts = [
+                    "Use the read tool to read the entire file data.txt in the current directory (one call) and then reply exactly: READ_DONE",
+                    "Reply with exactly: TURN_TWO",
+                    "Using the conversation context and tools, find the exact `value=` on the audit-marker line inside data.txt (it is near the middle). Reply with exactly that value and nothing else.",
+                ]
+                for prompt in prompts:
+                    r = run_prompt_continue(iso["env"], work, prompt, model, session_id=sid, timeout=timeout)
+                    sid = r.get("session_id") or sid
+                    turns.append({"tokens": r.get("tokens"), "steps": r.get("steps"), "rc": r.get("returncode"), "text_tail": (r.get("text") or "")[-120:], "errors": r.get("errors")})
+                    if r.get("returncode") != 0:
+                        break
+                score = {"pass": bool(turns) and fx["canary"] in (turns[-1].get("text_tail") or ""), "canary": fx["canary"], "canary_line": fx["canary_line"]}
+                metrics = {}
+                mfile = os.path.join(iso["ts_data"], "metrics", "requests.jsonl")
+                if os.path.isfile(mfile):
+                    with open(mfile) as mf:
+                        recs = [json.loads(l) for l in mf if l.strip()]
+                    metrics = {"requests": len(recs), "msg_chars": [x.get("msg_chars") for x in recs]}
+                results.append({"model": model, "profile": profile or "none", "fixture": fx, "turns": turns,
+                                "score": score, "plugin_metrics": metrics,
+                                "quota_before": {"rolling": q_before.get("rolling"), "weekly": q_before.get("weekly")}})
+            finally:
+                if iso:
+                    cleanup_isolated(iso)
+        if aborted:
+            break
     return {"task": "l2_multiturn", "started_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "aborted": aborted,
+            "budget": {"max_rolling_increase": max_rolling_increase, "max_rolling_abs": max_rolling_abs, "max_weekly_abs": max_weekly_abs},
             "quota_start": start_q, "quota_end": _quota_snapshot(), "results": results}
 
 
@@ -310,44 +349,53 @@ def run_log_benchmark(models: list[str], profiles: list[str | None], timeout: in
                       max_rolling_increase: float = 35.0, max_rolling_abs: float = 90.0,
                       max_weekly_abs: float = 85.0) -> dict:
     start_q = _quota_snapshot()
-    start_roll = _pct(start_q, "rolling") or 0.0
-    start_week = _pct(start_q, "weekly") or 0.0
+    start_roll, start_week = report_quota_check(start_q)
     results = []
     aborted = None
     for model in models:
-        is_paid = not (model.split("/", 1)[1].endswith("-free") or "contributor-free" in model)
+        is_paid = _is_paid_model(model)
         for profile in profiles:
             q_before = _quota_snapshot()
             roll = _pct(q_before, "rolling")
             week = _pct(q_before, "weekly")
-            if is_paid and roll is not None and week is not None:
+            if is_paid:
+                if roll is None or week is None:
+                    aborted = "quota unavailable for paid run; blocked by fail-closed circuit breaker (before run)"
+                    break
+                if start_roll is None or start_week is None:
+                    aborted = "start quota unavailable for paid run; blocked by fail-closed circuit breaker"
+                    break
                 if roll >= start_roll + max_rolling_increase or roll >= max_rolling_abs or week >= max_weekly_abs:
                     aborted = f"quota circuit breaker: rolling={roll}% (start {start_roll}%), weekly={week}%"
                     break
-            iso = make_isolated_home(profile=profile, label="bench")
-            work = os.path.join(iso["root"], "work")
-            os.makedirs(work)
-            fx = build_log_fixture(os.path.join(work, "bench.log"))
-            t0 = time.time()
-            res = run_prompt(iso["env"], work, LOG_PROMPT, model, timeout=timeout)
-            metrics = {}
-            mfile = os.path.join(iso["ts_data"], "metrics", "requests.jsonl")
-            if os.path.isfile(mfile):
-                lines = [json.loads(l) for l in open(mfile) if l.strip()]
-                if lines:
-                    # second request should show smaller msg chars in balanced mode
-                    metrics = {"requests": len(lines), "first": lines[0], "last": lines[-1]}
-            score = _score_log(res.get("text", ""), fx)
-            q_after = _quota_snapshot()
-            results.append({
-                "model": model, "paid": is_paid, "profile": profile or "none", "fixture": {k: fx[k] for k in ("lines", "bytes", "canary_line", "footer_line")},
-                "returncode": res.get("returncode"), "elapsed_s": res.get("elapsed_s"), "steps": res.get("steps"),
-                "tokens": res.get("tokens"), "score": score, "errors": res.get("errors"), "stderr_tail": res.get("stderr_tail") if res.get("returncode") != 0 else "",
-                "quota_before": {"rolling": q_before.get("rolling"), "weekly": q_before.get("weekly"), "monthly": q_before.get("monthly")},
-                "quota_after": {"rolling": q_after.get("rolling"), "weekly": q_after.get("weekly"), "monthly": q_after.get("monthly")},
-                "plugin_metrics": metrics, "session_id": res.get("session_id"),
-            })
-            cleanup_isolated(iso)
+            iso = None
+            try:
+                iso = make_isolated_home(profile=profile, label="bench")
+                work = os.path.join(iso["root"], "work")
+                os.makedirs(work)
+                fx = build_log_fixture(os.path.join(work, "bench.log"))
+                res = run_prompt(iso["env"], work, LOG_PROMPT, model, timeout=timeout)
+                metrics = {}
+                mfile = os.path.join(iso["ts_data"], "metrics", "requests.jsonl")
+                if os.path.isfile(mfile):
+                    with open(mfile) as mf:
+                        lines = [json.loads(l) for l in mf if l.strip()]
+                    if lines:
+                        # second request should show smaller msg chars in balanced mode
+                        metrics = {"requests": len(lines), "first": lines[0], "last": lines[-1]}
+                score = _score_log(res.get("text", ""), fx)
+                q_after = _quota_snapshot()
+                results.append({
+                    "model": model, "paid": is_paid, "profile": profile or "none", "fixture": {k: fx[k] for k in ("lines", "bytes", "canary_line", "footer_line")},
+                    "returncode": res.get("returncode"), "elapsed_s": res.get("elapsed_s"), "steps": res.get("steps"),
+                    "tokens": res.get("tokens"), "score": score, "errors": res.get("errors"), "stderr_tail": res.get("stderr_tail") if res.get("returncode") != 0 else "",
+                    "quota_before": {"rolling": q_before.get("rolling"), "weekly": q_before.get("weekly"), "monthly": q_before.get("monthly")},
+                    "quota_after": {"rolling": q_after.get("rolling"), "weekly": q_after.get("weekly"), "monthly": q_after.get("monthly")},
+                    "plugin_metrics": metrics, "session_id": res.get("session_id"),
+                })
+            finally:
+                if iso:
+                    cleanup_isolated(iso)
         if aborted:
             break
     return {
@@ -366,11 +414,22 @@ def main_from_args(a) -> int:
     if getattr(a, "task", None) in (None, "log_canary"):
         result = run_log_benchmark(models, profiles, max_rolling_increase=getattr(a, "max_rolling_increase", 35.0) or 35.0)
     elif getattr(a, "task", None) == "l2_multiturn":
-        result = run_l2_multiturn(models, profiles)
+        result = run_l2_multiturn(models, profiles, max_rolling_increase=getattr(a, "max_rolling_increase", 35.0) or 35.0)
     else:
         raise SystemExit(f"unknown task: {a.task}")
     if getattr(a, "json", False):
         print(json.dumps(result, indent=2, ensure_ascii=False))
+    elif result["task"] == "l2_multiturn":
+        print(f"task={result['task']} aborted={result['aborted']}")
+        for r in result["results"]:
+            turns = r.get("turns", [])
+            def tot(k):
+                return sum(int((t.get("tokens") or {}).get(k) or 0) for t in turns)
+            total_in = tot("input") + tot("cache_read")
+            print(f"  model={r['model']} profile={r['profile']:10} pass={r['score']['pass']} turns={len(turns)} "
+                  f"in={tot('input'):,} cache_read={tot('cache_read'):,} out={tot('output'):,} "
+                  f"reason={tot('reasoning'):,} steps={sum(int(t.get('steps') or 0) for t in turns)} "
+                  f"total_in={total_in:,} rc={[t.get('rc') for t in turns]}")
     else:
         print(f"task={result['task']} aborted={result['aborted']}")
         for r in result["results"]:

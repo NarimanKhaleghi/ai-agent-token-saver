@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any
 
 BUILTIN_PROFILES = ("observe", "conservative", "balanced", "lab", "l1-only", "l2-only")
@@ -30,12 +31,10 @@ def validate_profile(p: dict) -> None:
     allowed = {"schema_version", "name", "description", "plugin", "config", "free_pool", "agents"}
     if set(p) - allowed:
         fail(f"unknown keys: {sorted(set(p) - allowed)}")
-    if "agents" in p and not isinstance(p["agents"], dict):
-        fail("agents must be an object")
-    if not isinstance(p["name"], str) or not p["name"]:
-        fail("name must be a non-empty string")
-    if not isinstance(p["description"], str):
-        fail("description must be a string")
+    if not isinstance(p["name"], str) or not re.match(r"^[a-z0-9][a-z0-9-_]{0,40}$", p["name"]):
+        fail("name must match ^[a-z0-9][a-z0-9-_]{0,40}$")
+    if not isinstance(p["description"], str) or len(p["description"]) > 600:
+        fail("description must be a string of at most 600 chars")
     plug = p["plugin"]
     if not isinstance(plug, dict):
         fail("plugin must be an object")
@@ -47,22 +46,34 @@ def validate_profile(p: dict) -> None:
     if not isinstance(plug["enabled"], bool) or not isinstance(plug["observe_only"], bool):
         fail("plugin.enabled/observe_only must be booleans")
     trs = plug["tool_result_shaping"]
+    trs_allowed = {"enabled", "min_bytes", "min_lines", "head_lines", "tail_lines", "max_error_lines",
+                   "max_summary_bytes", "free_models_bypass", "store_retention_hours"}
     if not isinstance(trs, dict) or "enabled" not in trs or not isinstance(trs["enabled"], bool):
         fail("plugin.tool_result_shaping.enabled required boolean")
-    for k in ("min_bytes", "min_lines", "head_lines", "tail_lines", "max_error_lines", "max_summary_bytes", "store_retention_hours"):
-        if k in trs and (not _is_int(trs[k]) or trs[k] < 0):
-            fail(f"tool_result_shaping.{k} must be a non-negative integer")
+    if set(trs) - trs_allowed:
+        fail(f"unknown tool_result_shaping keys: {sorted(set(trs) - trs_allowed)}")
+    mins = {"min_bytes": 512, "min_lines": 10, "head_lines": 0, "tail_lines": 0,
+            "max_error_lines": 0, "max_summary_bytes": 512, "store_retention_hours": 1}
+    for k, minimum in mins.items():
+        if k in trs and (not _is_int(trs[k]) or trs[k] < minimum):
+            fail(f"tool_result_shaping.{k} must be an integer >= {minimum}")
     if "free_models_bypass" in trs and not isinstance(trs["free_models_bypass"], bool):
         fail("tool_result_shaping.free_models_bypass must be boolean")
     hc = plug["history_ccr"]
+    hc_allowed = {"enabled", "protect_recent_turns", "min_bytes", "max_summary_bytes", "store_retention_hours"}
     if not isinstance(hc, dict) or "enabled" not in hc or not isinstance(hc["enabled"], bool):
         fail("plugin.history_ccr.enabled required boolean")
-    for k in ("protect_recent_turns", "min_bytes", "max_summary_bytes", "store_retention_hours"):
-        if k in hc and (not _is_int(hc[k]) or hc[k] < 0):
-            fail(f"history_ccr.{k} must be a non-negative integer")
+    if set(hc) - hc_allowed:
+        fail(f"unknown history_ccr keys: {sorted(set(hc) - hc_allowed)}")
+    hc_mins = {"protect_recent_turns": 0, "min_bytes": 256, "max_summary_bytes": 128, "store_retention_hours": 1}
+    for k, minimum in hc_mins.items():
+        if k in hc and (not _is_int(hc[k]) or hc[k] < minimum):
+            fail(f"history_ccr.{k} must be an integer >= {minimum}")
     cfg = p["config"]
     if not isinstance(cfg, dict):
         fail("config must be an object")
+    if "update" not in cfg:
+        fail("config.update is required")
     if set(cfg) - {"update", "compaction", "tool_output", "model"}:
         fail("unknown config keys")
     if cfg.get("update") not in ("notify", "disable", None):
@@ -77,8 +88,12 @@ def validate_profile(p: dict) -> None:
             fail("compaction.keep_tokens must be non-negative integer")
         if "buffer" in comp:
             b = comp["buffer"]
-            if not (isinstance(b, int) and not isinstance(b, bool) and b >= 0) and not (isinstance(b, str) and b.endswith("%")):
-                fail("compaction.buffer must be integer or percentage string")
+            if isinstance(b, int) and not isinstance(b, bool) and b >= 0:
+                pass
+            elif isinstance(b, str) and re.match(r"^\d+%$", b) and 0 <= int(b[:-1]) <= 100:
+                pass
+            else:
+                fail("compaction.buffer must be a percentage string (0%-100%) or non-negative integer")
     to = cfg.get("tool_output")
     if to is not None:
         if not isinstance(to, dict):
@@ -93,6 +108,9 @@ def validate_profile(p: dict) -> None:
     fp = p["free_pool"]
     if not isinstance(fp, dict):
         fail("free_pool must be an object")
+    fp_allowed = {"enabled", "auto_update", "allow_training", "allow_limited_regions"}
+    if set(fp) - fp_allowed:
+        fail(f"unknown free_pool keys: {sorted(set(fp) - fp_allowed)}")
     for k in ("enabled", "auto_update", "allow_training", "allow_limited_regions"):
         if k not in fp:
             fail(f"free_pool.{k} missing")
@@ -102,6 +120,48 @@ def validate_profile(p: dict) -> None:
         fail("free_pool.allow_training must be off|public-only|all")
     if not isinstance(fp["allow_limited_regions"], bool):
         fail("free_pool.allow_limited_regions must be boolean")
+    if "agents" in p:
+        agents = p["agents"]
+        if not isinstance(agents, dict):
+            fail("agents must be an object")
+        for name, a in agents.items():
+            if not isinstance(name, str) or not name:
+                fail("agent id must be a non-empty string")
+            if not isinstance(a, dict):
+                fail(f"agent {name} must be an object")
+            if "model" in a and a["model"] is not None and not isinstance(a["model"], str):
+                fail(f"agent {name}.model must be string or null")
+            if "mode" in a and a["mode"] not in ("primary", "subagent", "all"):
+                fail(f"agent {name}.mode must be primary|subagent|all")
+            if "steps" in a and (not _is_int(a["steps"]) or a["steps"] < 1):
+                fail(f"agent {name}.steps must be positive integer")
+            if "permissions" in a:
+                perms = a["permissions"]
+                if not isinstance(perms, list):
+                    fail(f"agent {name}.permissions must be a list")
+                for rule in perms:
+                    if not isinstance(rule, dict) or not all(isinstance(rule.get(k), str) for k in ("action", "resource", "effect")):
+                        fail(f"agent {name}.permissions entries require string action/resource/effect")
+                    if rule.get("effect") not in ("allow", "deny", "ask"):
+                        fail(f"agent {name}.permissions effect must allow|deny|ask")
+
+
+def validate_local_profile(local: dict) -> None:
+    if not isinstance(local, dict):
+        raise ProfileError("local profile must be a JSON object")
+    allowed = {"base_profile", "profile", "description", "default_model", "quality_model",
+               "plugin", "config", "free_pool", "agents"}
+    extra = set(local) - allowed
+    if extra:
+        raise ProfileError(f"unknown local profile keys: {sorted(extra)}")
+    for k in ("base_profile", "profile", "description", "default_model", "quality_model"):
+        if k in local and local[k] is not None and not isinstance(local[k], str):
+            raise ProfileError(f"local profile {k} must be a string")
+    if "base_profile" in local and "profile" in local:
+        raise ProfileError("local profile may set base_profile or profile, not both")
+    for k in ("plugin", "config", "free_pool", "agents"):
+        if k in local and not isinstance(local[k], dict):
+            raise ProfileError(f"local profile {k} must be an object")
 
 
 def load_profile(name_or_path: str, builtin_dir: str | None = None) -> dict:

@@ -4,11 +4,10 @@ from __future__ import annotations
 import json
 import os
 import secrets
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import audit, config, freepool, installer, quota
+from . import audit, config, installer, quota
 
 HTML = """<!doctype html><html><head><meta charset="utf-8"><title>tokensaver panel</title>
 <style>body{font:14px system-ui;background:#111;color:#ddd;margin:24px;max-width:960px}pre{background:#1c1c1c;padding:12px;border-radius:8px;overflow:auto}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.card{background:#181818;border:1px solid #2a2a2a;padding:12px;border-radius:8px}</style></head>
@@ -17,12 +16,9 @@ HTML = """<!doctype html><html><head><meta charset="utf-8"><title>tokensaver pan
 <div class="card" id="fleet"></div><div class="card" id="usage"></div></div>
 <p style="color:#888">Loopback only, token protected, no secrets or prompt contents shown. Refresh to update.</p>
 <script>
-const token = new URLSearchParams(location.search).get('token') || '';
-async function load(){const r=await fetch('/api/status?token='+encodeURIComponent(token)); if(!r.ok){document.body.innerHTML='403';return} const d=await r.json();
-document.getElementById('status').innerHTML='<h3>Status</h3><pre>'+JSON.stringify(d.status,null,2)+'</pre>';
-document.getElementById('quota').innerHTML='<h3>Quota</h3><pre>'+JSON.stringify(d.quota,null,2)+'</pre>';
-document.getElementById('fleet').innerHTML='<h3>Free models</h3><pre>'+JSON.stringify(d.freepool,null,2)+'</pre>';
-document.getElementById('usage').innerHTML='<h3>Fixed context</h3><pre>'+JSON.stringify(d.context,null,2)+'</pre>';}
+async function load(){const r=await fetch('/api/status'); if(!r.ok){document.body.textContent='403';return} const d=await r.json();
+function set(id,title,obj){const el=document.getElementById(id);el.textContent='';const h=document.createElement('h3');h.textContent=title;el.appendChild(h);const pre=document.createElement('pre');pre.textContent=JSON.stringify(obj,null,2);el.appendChild(pre);}
+set('status','Status',d.status);set('quota','Quota',d.quota);set('fleet','Free models',d.freepool);set('usage','Fixed context',d.context);}
 load();
 </script></body></html>"""
 
@@ -35,19 +31,22 @@ def ensure_token() -> str:
     p = token_file()
     os.makedirs(config.data_dir(), mode=0o700, exist_ok=True)
     if os.path.isfile(p):
-        t = open(p).read().strip()
+        with open(p) as f:
+            t = f.read().strip()
         if t:
             return t
     t = secrets.token_urlsafe(24)
-    open(p, "w").write(t)
-    os.chmod(p, 0o600)
+    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(t)
     return t
 
 
 def _payload() -> dict:
     fp = {"generated_at": None, "policy": None, "counts": {}}
     try:
-        reg = json.load(open(os.path.join(config.data_dir(), "free-models.json")))
+        with open(os.path.join(config.data_dir(), "free-models.json")) as f:
+            reg = json.load(f)
         counts: dict[str, int] = {}
         for m in reg.get("models", []):
             counts[m.get("status", "?")] = counts.get(m.get("status", "?"), 0) + 1
@@ -73,37 +72,60 @@ def serve(host: str = "127.0.0.1", port: int = 47800) -> int:
     token = ensure_token()
 
     class Handler(BaseHTTPRequestHandler):
-        def _send(self, code: int, body: bytes, ctype: str) -> None:
+        def _send(self, code: int, body: bytes, ctype: str, extra: dict | None = None) -> None:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 
+        def _cookie_token(self) -> str:
+            raw = self.headers.get("Cookie", "")
+            for part in raw.split(";"):
+                if "=" in part:
+                    k, v = part.strip().split("=", 1)
+                    if k == "tokensaver_token":
+                        return v
+            return ""
+
+        def _authorized(self, q: dict) -> bool:
+            supplied = self.headers.get("X-Tokensaver-Token", "") or (q.get("token") or [""])[0] or self._cookie_token()
+            return bool(supplied) and secrets.compare_digest(supplied, token)
+
         def do_GET(self):
-            if self.headers.get("Host", "").split(":")[0] not in ("127.0.0.1", "localhost", "[::1]"):
+            host = self.headers.get("Host", "")
+            host_only = host.rsplit(":", 1)[0] if not host.startswith("[") else host.split("]")[0] + "]"
+            if host_only not in ("127.0.0.1", "localhost", "[::1]"):
                 return self._send(403, b"forbidden host", "text/plain")
             u = urlparse(self.path)
             q = parse_qs(u.query)
-            supplied = (q.get("token") or [""])[0]
-            if not secrets.compare_digest(supplied, token):
+            if u.path == "/healthz":
+                return self._send(200, b"ok", "text/plain")
+            if not self._authorized(q):
                 return self._send(403, b"forbidden: token required", "text/plain")
             if u.path == "/api/status":
                 return self._send(200, json.dumps(_payload(), ensure_ascii=False, indent=2).encode(), "application/json")
             if u.path == "/":
-                return self._send(200, HTML.encode(), "text/html; charset=utf-8")
+                extra = {}
+                supplied = (q.get("token") or [""])[0]
+                if supplied and secrets.compare_digest(supplied, token):
+                    extra["Set-Cookie"] = f"tokensaver_token={token}; HttpOnly; SameSite=Strict; Path=/"
+                return self._send(200, HTML.encode(), "text/html; charset=utf-8", extra)
             return self._send(404, b"not found", "text/plain")
 
         def log_message(self, *args):
             return
 
     srv = ThreadingHTTPServer((host, port), Handler)
-    url = f"http://{host}:{port}/?token={token}"
-    print(f"tokensaver panel (read-only) listening on 127.0.0.1:{port}")
-    print(f"open: {url}")
+    print(f"tokensaver panel (read-only) listening on {host}:{port}")
+    print("open: http://%s:%d/?token=<from panel-token file>" % (host, port))
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

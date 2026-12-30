@@ -76,6 +76,7 @@ def compute_install(text: str, profile: dict, plugin_dir: str, instructions_path
         state["plugin-registration"] = {
             "kind": "array-item", "file": config_file, "keys": ["plugins"],
             "match": {"package": pkg}, "value": want, "created_top_level": not top_existed,
+            "existed": existing is not None, "previous": copy.deepcopy(existing),
         }
 
     # --- instructions file (array item) ---
@@ -83,14 +84,16 @@ def compute_install(text: str, profile: dict, plugin_dir: str, instructions_path
         ip = os.path.abspath(instructions_path)
         before_arr = jsonc.find(cur, "instructions")
         top_existed = before_arr is not jsonc._MISSING
+        existed = isinstance(before_arr, list) and any(v == ip for v in before_arr)
         def match_instr(v: Any) -> bool:
             return v == ip
-        if not (isinstance(before_arr, list) and any(match_instr(v) for v in before_arr)):
+        if not existed:
             cur = jsonc.array_add_unique(cur, ["instructions"], ip, match_instr)
             changes.append({"id": "instructions-file", "action": "added", "value": ip})
         state["instructions-file"] = {
             "kind": "array-item", "file": config_file, "keys": ["instructions"],
             "match": {"value": ip}, "value": ip, "created_top_level": not top_existed,
+            "existed": existed,
         }
 
     # --- skills path (array item or object.paths item) ---
@@ -99,21 +102,25 @@ def compute_install(text: str, profile: dict, plugin_dir: str, instructions_path
         existing_skills = jsonc.find(cur, "skills")
         if isinstance(existing_skills, dict):
             paths = existing_skills.get("paths") or []
-            if sp not in paths:
+            existed = sp in paths
+            if not existed:
                 cur = jsonc.array_add_unique(cur, ["skills", "paths"], sp, lambda v: v == sp)
                 changes.append({"id": "skills-path", "action": "added", "value": sp})
             state["skills-path"] = {
                 "kind": "array-item", "file": config_file, "keys": ["skills", "paths"],
                 "match": {"value": sp}, "value": sp, "created_top_level": False,
+                "existed": existed,
             }
         else:
             top_existed = existing_skills is not jsonc._MISSING
-            if not (isinstance(existing_skills, list) and sp in existing_skills):
+            existed = isinstance(existing_skills, list) and sp in existing_skills
+            if not existed:
                 cur = jsonc.array_add_unique(cur, ["skills"], sp, lambda v: v == sp)
                 changes.append({"id": "skills-path", "action": "added", "value": sp})
             state["skills-path"] = {
                 "kind": "array-item", "file": config_file, "keys": ["skills"],
                 "match": {"value": sp}, "value": sp, "created_top_level": not top_existed,
+                "existed": existed,
             }
 
     # --- config overrides ---
@@ -191,6 +198,17 @@ def compute_uninstall(text: str, entries: dict) -> tuple[str, list[dict]]:
                 continue
             exact = [v for v in found if _deep_eq(v, value)]
             if exact:
+                if e.get("existed"):
+                    previous = e.get("previous")
+                    if previous is None or _deep_eq(previous, value):
+                        report.append({"id": cid, "action": "pre-existing-preserved"})
+                        continue
+                    # We replaced a pre-existing item; restore its previous value
+                    # only if the item is still exactly what we wrote.
+                    cur = jsonc.array_remove(cur, keys, lambda v: _deep_eq(v, value))
+                    cur = jsonc.array_add_unique(cur, keys, previous, lambda v: _deep_eq(v, previous))
+                    report.append({"id": cid, "action": "restored-previous"})
+                    continue
                 cur = jsonc.array_remove(cur, keys, lambda v: _deep_eq(v, value))
                 # prune empty top-level containers we may have created
                 if e.get("created_top_level"):

@@ -109,16 +109,25 @@ def _skill_info(skills_dir: str) -> list[dict]:
     return out
 
 
+def _redact(s: str) -> str:
+    import re as _re
+    s = _re.sub(r"(?i)(authorization:\s*bearer\s+|bearer\s+|--?api[-_]?key[= ]+|token[= ]+)[A-Za-z0-9._\-]{8,}", r"\1[REDACTED]", s)
+    s = _re.sub(r"\b(?:figu_|sk-|gh[pousr]_|xox[abpr]-|AIza)[A-Za-z0-9_-]{8,}", "[REDACTED]", s)
+    s = _re.sub(r"(?i)(figma-proxy|bridge\.json).*", r"\1 [args hidden]", s)
+    return s[:200]
+
+
 def _processes() -> list[dict]:
     out = []
     try:
         r = subprocess.run(["ps", "-eo", "pid,ppid,rss,etime,args"], capture_output=True, text=True, timeout=10)
         for line in r.stdout.splitlines()[1:]:
-            if any(k in line for k in ("playwright-mcp", "figma/relay.py", "browse mcp", "opencode-cli serve", "web-mcp")):
+            if any(k in line for k in ("playwright-mcp", "figma/relay.py", "figma/proxy_manager.py", "browse mcp",
+                                       "browse serve", "opencode-cli serve", "web-mcp", "figma-browser-profile", "xray run")):
                 parts = line.strip().split(None, 4)
                 if len(parts) >= 5:
                     out.append({"pid": parts[0], "ppid": parts[1], "rss_kb": int(parts[2]) if parts[2].isdigit() else None,
-                                "etime": parts[3], "args": parts[4][:200]})
+                                "etime": parts[3], "args": _redact(parts[4])})
     except Exception:
         pass
     return out

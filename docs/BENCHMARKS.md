@@ -15,14 +15,16 @@ private code, paths or prompts from real repositories. Run them yourself with `p
   them differently. Monetary `cost` is 0 under subscription plans, so raw tokens and provider usage counters are
   the meaningful comparison.
 
-## Result — OpenCode 2.7.0, `opencode-go/deepseek-v4.1-flash#low`, 30 Dec 2026
+## Exploratory single run — OpenCode 2.7.0, `opencode-go/deepseek-v4.1-flash#low`, 30 Dec 2026
 
 | Profile | Exact pass | Steps | Uncached input | Cache read | Output | Reasoning | Total input (uncached+cache) |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | `observe` | yes | 3 | 23,291 | 34,304 | 189 | 54 | **57,595** |
 | `balanced` | yes | 3 | 12,539 | 15,616 | 200 | 35 | **28,155** |
 
-- Total input tokens: **-51.1%** (`balanced` vs `observe`), with identical correctness and step count.
+- This exploratory run showed **-51.1%** total input (`balanced` vs `observe`), with identical correctness and
+  step count. It is not a repeated-result guarantee: see `docs/RESULTS.md` for the three-pair validation pass
+  and its variance (two pairs ~51%, one pair ~31% with an extra step).
 - Plug-in recorded `msg_chars` after the tool step: **54,163 -> 14,492 chars** (~73% smaller message payload).
 - Original full output remained byte-exact in the retrieval store; the exact answer was produced in both
   profiles.
@@ -35,8 +37,9 @@ private code, paths or prompts from real repositories. Run them yourself with `p
 - Unit tests cover: JSONC comment/format preservation, round-trip uninstall byte stability, user-modified key
   preservation, repair re-add, plugin shaping, free-model bypass, secret/code/diff skip, deterministic L2
   replacement, reasoning/tool-call/cache untouched, original retrieval.
-- The L1 summary always keeps exit code / full-line count / byte count / sha256 / path; error/assertion lines
-  retain original line numbers.
+- The L1 summary keeps full-line count, byte count, sha256, path, first lines, tail lines and up to
+  `max_error_lines` error/assertion lines with original line numbers. Exit status is supplied by OpenCode's
+  tool-result metadata/pipeline, not parsed by the plugin; the full original remains retrievable.
 
 ## Not yet claimed
 
@@ -71,21 +74,30 @@ Same task/model (`opencode-go/deepseek-v4.1-flash#low`, isolated HOME, OpenCode 
 | `l1-only` | yes | 3 | 12,433 | 15,872 | 28,305 | exact | 14,634 |
 | `balanced` | yes | 3 | 8,624 | 19,712 | 28,336 | exact | 14,628 |
 
-Attribution: essentially the entire **-51.1%** saving came from **L1 new-output shaping** (L1-only = 28,305 vs
-observe 57,847). `balanced` matched it on this single-turn task; L2 history CCR is not exercised until older
-large results are re-sent in later turns (deterministic pointer behavior covered by unit tests).
-Note: two initial `observe`/`l1-only` attempts hit a transient `provider.no-route`/model-unavailable catalog
-fetch error in the isolated server and were rerun successfully; both were excluded from the table.
+Attribution: in that single run, essentially the entire saving came from **L1 new-output shaping**. An earlier
+attempt and multiple exploratory runs showed material variance, so this table is historical, not a promotion
+gate. A repeated validation pass (three independent `observe`/`l1-only` pairs on 31 Dec 2026) is recorded in
+`docs/RESULTS.md`: observe was stable at ~57.9k total input; l1-only was ~28.4k in two pairs and 39.8k in one
+pair (4 steps). Median reduction was ~50.9%, with all canary answers exact. `balanced` does not exercise L2
+until older large results are re-sent in later turns; L2 behavior is unit-tested deterministically.
 
 ## L2 history CCR multi-turn test (observe vs l2-only, 31 Dec 2026)
 
 `opencode-go/deepseek-v4.1-flash#low`, isolated HOME, 3-turn session on a 1,800-line synthetic data file (read
-with the read tool in turn 1; exact middle-line canary requested in turn 3):
+with the read tool in turn 1; exact middle-line canary requested in turn 3). Three independent pairs:
 
-| Profile | Exact canary | Turns | Total uncached input | Total cache read | Total input | Turn-3 cache read |
-|---|---:|---:|---:|---:|---:|---:|
-| `observe` | yes | 3/3 | 49,237 | 213,760 | 262,997 | 47,616 |
-| `l2-only` | yes | 3/3 | 44,499 | 128,000 | 172,499 | 6,144 |
+| Pair | Profile | Exact canary | Steps (3 turns) | Turn-1 input | Turn-2 input | Turn-3 input | Total input |
+|---|---|---|---:|---:|---:|---:|---:|
+| 1 | observe | yes | 5 | 74,480 | 44,424 | 44,471 | 163,375 |
+| 1 | l2-only | yes | 7 | 119,704 | 45,287 | 14,641 | 179,632 |
+| 2 | observe | yes | 5 | 30,737 | 24,970 | 50,200 | 105,907 |
+| 2 | l2-only | yes | 8 | 164,122 | 45,572 | 15,129 | 224,823 |
+| 3 | observe | yes | 5 | 30,739 | 24,848 | 50,123 | 105,710 |
+| 3 | l2-only | yes | 5 | 30,788 | 24,829 | 13,772 | 69,389 |
 
-- Multiturn input **-34.4%** with exact retrieval; turn-3 cache read dropped **-87.1%** while the answer
-  stayed byte-exact (`L2-CANARY-5e2D-71Qa`). L2 pointer text is deterministic per content hash (unit-tested).
+Interpretation: every run passed exact canary retrieval, and in the turn where L2 is active (turn 3) input fell
+consistently to 13.8k–15.1k vs 44.5k–50.2k observe (-67% to -73%). However, end-to-end token totals are noisy
+because turn-1 model trajectories vary (one L2 pair took 3 extra steps before L2 could act); median total input
+across the three pairs is worse for l2-only (179,632 vs 105,907), so **L2 is not proven as a universal default
+promotion**. It remains opt-in/available (profile `l2-only` or `balanced`) and L2 pointer text is deterministic
+per content hash (unit-tested). Any promotion must use paired per-turn evaluation and cost/cache weighting.

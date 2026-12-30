@@ -51,9 +51,9 @@ const DEFAULTS = {
   store_retention_hours: 72,
 }
 
-const SECRET_RE = /(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|Bearer\s+[A-Za-z0-9._\-]{16,}|xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_\-]{20,})/
+const SECRET_RE = /(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|Bearer\s+[A-Za-z0-9._\-]{16,}|xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_\-]{20,}|(?:api[_-]?key|client[_-]?secret|access[_-]?token|password|passwd)\s*[:=]\s*["']?[A-Za-z0-9._\-]{12,})/i
 const ERROR_RE = /(?:\berror\b|\bfail(?:ed|ure|ing|s)?\b|\bexception\b|traceback|assert(?:ion)?|\bpanic\b|\bfatal\b|\bERR(?:OR)?\b|\b(?:4|5)\d{2}\b|not ok|✗|×|FAIL|Error:|E\d{2,}|TS\d{4,}|exit code|Exit code|segmentation|expected|received)/i
-const CODE_RE = /^(?:\s*(?:def |class |func |import |from |const |let |var |function |export |package |return |#include|using |interface |type |async |await |if\s*\(|for\s*\(|while\s*\(|case |switch |try\s*\{|catch\s*\())/
+const CODE_RE = /^(?:\s*(?:def |class |func |fn |impl |struct |enum |trait |pub |mod |use |package |import |from |const |let |var |function |export |return |#include|using |interface |type |async |await |if\s*\(|for\s*\(|while\s*\(|switch\s*\(|case |try\s*\{|catch\s*\(|public |private |protected |static |void |SELECT |INSERT |UPDATE |DELETE |CREATE TABLE ))/i
 
 function dataDir(): string {
   if (process.env.TOKENSAVER_DATA_DIR) return process.env.TOKENSAVER_DATA_DIR
@@ -98,16 +98,60 @@ function looksProtected(content: string): boolean {
       // not valid JSON
     }
   }
+  if (/^\s*(?:<!doctype\s+html|<html\b|<head\b|<body\b|<script\b|<style\b|<\?xml\b)/i.test(content)) return true
+  if (/^\s*(?:SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP)\b/i.test(content)) return true
   const lines = content.split(/\r?\n/)
   const sample = lines.slice(0, 200)
   let code = 0
   let nonEmpty = 0
+  let yamlLike = 0
+  let cssLike = 0
   for (const l of sample) {
     if (!l.trim()) continue
     nonEmpty++
     if (CODE_RE.test(l)) code++
+    if (/^\s*[A-Za-z_][\w.-]*\s*:\s+[^,\[\]{}]+$/.test(l)) yamlLike++
+    if (/^\s*[-A-Za-z_][\w-]*\s*:\s*[^;{}]+;\s*$/.test(l)) cssLike++
   }
-  return nonEmpty >= 10 && code / nonEmpty > 0.6
+  if (nonEmpty >= 10 && code / nonEmpty > 0.6) return true
+  // Conservative structured-text protection: YAML/TOML/CSS are not log output.
+  if (nonEmpty >= 12 && yamlLike / nonEmpty > 0.7) return true
+  if (nonEmpty >= 12 && cssLike / nonEmpty > 0.7) return true
+  if (lines.length >= 12 && /^\s*\[[A-Za-z0-9_.-]+\]\s*$/m.test(content) && lines.filter((l) => /^\s*[A-Za-z0-9_.-]+\s*=/.test(l)).length > 3) return true
+  return false
+}
+
+function redactSecrets(value: any, depth = 0): { value: any; count: number } {
+  if (depth > 8) return { value, count: 0 }
+  if (typeof value === "string") {
+    const re = new RegExp(SECRET_RE.source, "gi")
+    let count = 0
+    const out = value.replace(re, () => {
+      count++
+      return "[tokensaver:secret-redacted]"
+    })
+    return { value: out, count }
+  }
+  if (Array.isArray(value)) {
+    let count = 0
+    const out = value.map((v) => {
+      const r = redactSecrets(v, depth + 1)
+      count += r.count
+      return r.value
+    })
+    return { value: out, count }
+  }
+  if (value && typeof value === "object") {
+    let count = 0
+    const out: AnyRecord = {}
+    for (const [k, v] of Object.entries(value)) {
+      const r = redactSecrets(v, depth + 1)
+      count += r.count
+      out[k] = r.value
+    }
+    return { value: out, count }
+  }
+  return { value, count: 0 }
 }
 
 function ensureStore(storeDir: string): void {
@@ -119,18 +163,62 @@ function ensureStore(storeDir: string): void {
   } catch {}
 }
 
-function storeOriginal(storeDir: string, hash: string, content: string): string {
+function storeOriginal(storeDir: string, hash: string, content: string): string | null {
   ensureStore(storeDir)
   const file = path.join(storeDir, `${hash}.txt`)
+  const tmp = path.join(storeDir, `.${hash}.${process.pid}.${Date.now()}.tmp`)
   try {
-    if (!fs.existsSync(file)) {
-      fs.writeFileSync(file, content, { mode: 0o600 })
+    if (fs.existsSync(file)) {
       try {
-        fs.chmodSync(file, 0o600)
+        if (sha256(fs.readFileSync(file, "utf8")) === hash) return file
+      } catch {}
+    }
+    fs.writeFileSync(tmp, content, { mode: 0o600 })
+    try {
+      fs.chmodSync(tmp, 0o600)
+    } catch {}
+    // verify the exact bytes/hash before exposing the path to the model
+    if (sha256(fs.readFileSync(tmp, "utf8")) !== hash) throw new Error("store verification failed")
+    try {
+      const fd = fs.openSync(tmp, "r")
+      try {
+        fs.fsyncSync(fd)
+      } finally {
+        fs.closeSync(fd)
+      }
+    } catch {}
+    fs.renameSync(tmp, file)
+    try {
+      fs.chmodSync(file, 0o600)
+    } catch {}
+    if (sha256(fs.readFileSync(file, "utf8")) !== hash) throw new Error("store read-back failed")
+    return file
+  } catch {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp)
+    } catch {}
+    return null
+  }
+}
+
+function cleanupStore(storeDir: string, retentionHours: number): number {
+  if (!retentionHours || retentionHours <= 0) return 0
+  const cutoff = Date.now() - retentionHours * 3600 * 1000
+  let removed = 0
+  try {
+    for (const name of fs.readdirSync(storeDir)) {
+      if (!name.endsWith(".txt")) continue
+      const p = path.join(storeDir, name)
+      try {
+        const st = fs.statSync(p)
+        if (st.isFile() && st.mtimeMs < cutoff) {
+          fs.unlinkSync(p)
+          removed++
+        }
       } catch {}
     }
   } catch {}
-  return file
+  return removed
 }
 
 function summarize(content: string, opts: typeof DEFAULTS, tool: string, file: string, hash: string): string {
@@ -219,12 +307,29 @@ export default Plugin.define({
     const errorsFile = path.join(metricsDir, "errors.log")
 
     let registryFree = new Set<string>()
-    try {
-      const reg = JSON.parse(fs.readFileSync(path.join(dir, "free-models.json"), "utf8"))
-      for (const m of reg.models || []) {
-        if (m?.free) registryFree.add(`${m.provider}/${m.id}`)
-      }
-    } catch {}
+    let registryStamp = -1
+    const refreshRegistry = () => {
+      try {
+        const regPath = path.join(dir, "free-models.json")
+        const st = fs.statSync(regPath)
+        if (st.mtimeMs === registryStamp) return
+        registryStamp = st.mtimeMs
+        const reg = JSON.parse(fs.readFileSync(regPath, "utf8"))
+        const next = new Set<string>()
+        for (const m of reg.models || []) {
+          if (m?.free || m?.cost === 0) next.add(`${m.provider}/${m.id}`)
+        }
+        registryFree = next
+      } catch {}
+    }
+    refreshRegistry()
+
+    const retentionHours = Math.max(
+      Number(profile.plugin.tool_result_shaping?.store_retention_hours ?? DEFAULTS.store_retention_hours) || 0,
+      Number(profile.plugin.history_ccr?.store_retention_hours ?? DEFAULTS.store_retention_hours) || 0,
+    )
+    cleanupStore(storeDir, retentionHours)
+    let lastCleanup = Date.now()
 
     const sessionModel = new Map<string, AnyRecord>()
     const counters = { requests: 0, shaped: 0, ccr: 0, errors: 0, savedChars: 0 }
@@ -250,6 +355,11 @@ export default Plugin.define({
     // ---------- context hook: metrics + L2 history CCR ----------
     await ctx.session.hook("context", (event: AnyRecord) => {
       try {
+        refreshRegistry()
+        if (Date.now() - lastCleanup > 3600 * 1000) {
+          cleanupStore(storeDir, retentionHours)
+          lastCleanup = Date.now()
+        }
         const model = event.model as AnyRecord
         const sid = String(event.sessionID ?? "")
         if (sid) sessionModel.set(sid, model)
@@ -269,7 +379,19 @@ export default Plugin.define({
         let toolSchemaChars = 0
         const toolNames = Object.keys(tools)
         for (const n of toolNames) toolSchemaChars += JSON.stringify(tools[n] ?? {}).length
-        const messages: AnyRecord[] = Array.isArray(event.messages) ? event.messages : []
+        let messages: AnyRecord[] = Array.isArray(event.messages) ? event.messages : []
+        let privacyRedactions = 0
+        // Free/unknown-data-use helper agents get a final secret-redaction pass
+        // before any text is handed to the provider.  This is a safety net for
+        // credentials; it does not replace the public-data policy for prose/code.
+        if (String(event.agent ?? "").startsWith("tokensaver-")) {
+          const rr = redactSecrets(messages)
+          if (rr.count > 0) {
+            privacyRedactions = rr.count
+            messages = rr.value
+            event.messages = messages
+          }
+        }
         let msgBytes = 0
         const roles: Record<string, number> = {}
         for (const m of messages) {
@@ -293,6 +415,7 @@ export default Plugin.define({
           msg_count: messages.length,
           msg_roles: roles,
           msg_chars: msgBytes,
+          privacy_redactions: privacyRedactions,
         })
 
         // L2 history CCR
@@ -331,6 +454,10 @@ export default Plugin.define({
               if (SECRET_RE.test(val) || looksProtected(val)) return part
               const h = sha256(val)
               const file = storeOriginal(storeDir, h, val)
+              if (!file) {
+                logError("history_ccr.store", "exact original could not be verified; skipping replacement")
+                return part
+              }
               const summary = pointerSummary(val, { max_summary_bytes: hc.max_summary_bytes ?? 1200 }, file, h)
               if (summary.length >= val.length) return part
               counters.ccr++
@@ -399,6 +526,7 @@ export default Plugin.define({
         if (event.tool !== "shell" && event.tool !== "execute") return
         const ts = profile.plugin.tool_result_shaping
         if (profile.plugin.observe_only || !ts?.enabled) return
+        refreshRegistry()
         const model = sessionModel.get(String(event.sessionID ?? ""))
         if (ts.free_models_bypass !== false && isFreeModel(model, registryFree)) return
         const result = event.result
@@ -429,6 +557,10 @@ export default Plugin.define({
         if (looksProtected(content)) return
         const h = sha256(content)
         const file = storeOriginal(storeDir, h, content)
+        if (!file) {
+          logError("tool.execute.after.store", "exact original could not be verified; skipping compaction")
+          return
+        }
         const opts = {
           min_bytes: ts.min_bytes ?? DEFAULTS.min_bytes,
           min_lines: ts.min_lines ?? DEFAULTS.min_lines,

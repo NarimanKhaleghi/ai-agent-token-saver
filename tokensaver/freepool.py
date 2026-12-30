@@ -52,16 +52,28 @@ def _opencode_free_models(binary: str | None, catalog: list | None, model_ids: l
                     if free:
                         meta[m.get("id")] = m
     out = []
+    seen = set()
     for mid in model_ids:
-        if mid not in meta:
+        if mid in seen:
             continue
-        m = meta[mid]
+        seen.add(mid)
+        m = meta.get(mid)
+        if m is not None:
+            c = m.get("cost") or []
+            if isinstance(c, list) and c:
+                if not all((x.get("input", 0) == 0 and x.get("output", 0) == 0) for x in c if isinstance(x, dict)):
+                    continue
+            elif isinstance(c, dict) and (c.get("input") != 0 or c.get("output") != 0):
+                continue
         out.append({
             "id": mid, "provider": "opencode", "lane": "opencode-native",
-            "name": m.get("name") or mid, "free": True, "training": m.get("training"),
-            "zdr": m.get("zdr"), "limited_regions": m.get("limited_regions"),
-            "context": (m.get("limit") or {}).get("context"), "tools": True,
-            "source": "opencode-cli+models-dev-cache",
+            "name": (m or {}).get("name") or mid, "free": True,
+            "training": (m or {}).get("training"),
+            "zdr": (m or {}).get("zdr"),
+            "limited_regions": (m or {}).get("limited_regions"),
+            "context": ((m or {}).get("limit") or {}).get("context"),
+            "tools": True,
+            "source": "opencode-cli+models-dev-cache" if m else "opencode-cli (metadata unavailable)",
         })
     return out
 
@@ -75,7 +87,7 @@ def _go_free_models(go_catalog: list[dict] | None) -> list[dict]:
         pin = ((cost.get("input") or {}).get("price"))
         pout = ((cost.get("output") or {}).get("price"))
         mid = m.get("id", "")
-        is_free = (pin == 0 and pout == 0) or mid.endswith("-free") or mid.startswith("iceman")
+        is_free = (pin == 0 and pout == 0)
         if not is_free:
             continue
         go = m.get("go") or {}
@@ -181,7 +193,21 @@ def build_registry(profile_free_pool: dict, home: str | None = None, offline: bo
             status = "unprobed"
             reasons.append("not yet qualified by health+tools probe")
         pc = probe_cache.get(f"{m['provider']}/{m['id']}")
-        if pc and pc.get("status") == "healthy" and status in ("unprobed", "unknown"):
+        cooling = False
+        if pc and pc.get("cooldown_until"):
+            try:
+                until = datetime.datetime.fromisoformat(str(pc["cooldown_until"]).replace("Z", "+00:00"))
+                if until.tzinfo is None:
+                    until = until.replace(tzinfo=now.tzinfo)
+                cooling = until > now
+                if cooling:
+                    m["cooldown_until"] = pc["cooldown_until"]
+            except Exception:
+                cooling = False
+        if cooling and status == "unprobed":
+            status = "cooldown"
+            reasons.append("temporarily in cooldown after rate/availability failure")
+        elif pc and pc.get("status") == "healthy" and status in ("unprobed", "unknown"):
             status = "healthy"
             reasons = [r for r in reasons if "probe" not in r]
             m["qualified"] = {"checked_at": pc.get("checked_at"), "tests": pc.get("tests"), "evidence": pc.get("evidence")}
@@ -230,3 +256,128 @@ def select_helper(registry: dict, data_scope: str = "public") -> dict | None:
                 -(m.get("context") or 0), m["id"])
     cands.sort(key=score)
     return cands[0] if cands else None
+
+
+def _save_probes(data: dict) -> str:
+    os.makedirs(config.data_dir(), mode=0o700, exist_ok=True)
+    p = os.path.join(config.data_dir(), "free-probes.json")
+    tmp = p + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, p)
+    return p
+
+
+def _probe_one(model: dict, timeout: int = 90) -> dict:
+    """Run isolated public-only probes (text, canary extraction, tool write)."""
+    from . import bench
+
+    model_id = f"{model['provider']}/{model['id']}"
+    tests = []
+    result = {"checked_at": _now(), "tests": tests, "status": "failed", "error": None}
+    iso = None
+    try:
+        iso = bench.make_isolated_home(profile=None, label="freeprobe", copy_db=False)
+        work = os.path.join(iso["root"], "work")
+        os.makedirs(work, exist_ok=True)
+        canary = "CANARY-7f3A9c-QZ42"
+
+        def run(name: str, prompt: str, check):
+            r = bench.run_prompt(iso["env"], work, prompt, model_id, timeout=timeout)
+            text = str(r.get("text") or "")
+            ok = check(text, r)
+            tests.append({"name": name, "ok": bool(ok), "rc": r.get("returncode"),
+                          "answer": text.strip()[-160:], "tokens": r.get("tokens"),
+                          "errors": r.get("errors")})
+            return r, ok
+
+        r1, ok1 = run("text", "Reply with exactly PROBE_OK and nothing else.",
+                      lambda text, r: r.get("returncode") == 0 and "PROBE_OK" in text)
+        r2, ok2 = run(
+            "canary_extract",
+            "Extract the exact value after value= in this line and reply with only that value: "
+            f"2026-12-31T00:00:00 INFO audit marker value={canary}",
+            lambda text, r: r.get("returncode") == 0 and canary in text,
+        )
+        r3, ok3 = run(
+            "tool_write",
+            "Use the write tool to create a file named probe.txt in the current working directory "
+            "containing exactly PROBE_WRITE_OK (no newline). Then reply exactly PROBE_WRITE_OK.",
+            lambda text, r: r.get("returncode") == 0 and "PROBE_WRITE_OK" in text
+            and os.path.isfile(os.path.join(work, "probe.txt"))
+            and open(os.path.join(work, "probe.txt")).read().strip() == "PROBE_WRITE_OK",
+        )
+        # ensure the tool-write test is surfaced if the check itself raised
+        if not isinstance(ok1, bool) or not isinstance(ok2, bool) or not isinstance(ok3, bool):
+            raise RuntimeError("probe check failed")
+        if ok1 and ok2 and ok3:
+            result["status"] = "healthy"
+            result["error"] = None
+        else:
+            result["status"] = "failed"
+            result["error"] = "one or more public probes failed"
+        combined = " ".join(str(r.get("stderr_tail") or "") + " " + str(r.get("errors") or "")
+                            for r in (r1, r2, r3)).lower()
+        if any(k in combined for k in ("429", "rate limit", "ratelimit", "quota", "too many")):
+            until = datetime.datetime.now().astimezone() + datetime.timedelta(hours=1)
+            result["cooldown_until"] = until.isoformat(timespec="seconds")
+            result["error"] = (result.get("error") or "") + "; rate limited (1h cooldown)"
+    except Exception as e:
+        result["status"] = "failed"
+        result["error"] = f"probe error: {type(e).__name__}: {str(e)[:160]}"
+    finally:
+        if iso:
+            bench.cleanup_isolated(iso)
+    return result
+
+
+def probe_models(profile_free_pool: dict, ids: list[str] | None = None, timeout: int = 90) -> dict:
+    """Probe unqualified candidates (or explicit ids) and update the probe cache."""
+    reg = build_registry(profile_free_pool)
+    selected = []
+    for m in reg.get("models", []):
+        key = f"{m['provider']}/{m['id']}"
+        if ids:
+            if m["id"] in ids or key in ids:
+                selected.append(m)
+            continue
+        # only eligible/unprobed/failed/cooldown candidates; never touch excluded
+        if m.get("status") in ("unprobed", "failed", "cooldown"):
+            selected.append(m)
+    p = os.path.join(config.data_dir(), "free-probes.json")
+    try:
+        cache = json.load(open(p))
+        if not isinstance(cache, dict):
+            cache = {}
+    except Exception:
+        cache = {}
+    for m in selected:
+        key = f"{m['provider']}/{m['id']}"
+        cache[key] = _probe_one(m, timeout=timeout)
+        _save_probes(cache)
+    reg2 = build_registry(profile_free_pool)
+    return {"probed": [f"{m['provider']}/{m['id']}" for m in selected],
+            "registry": reg2, "probes": cache}
+
+
+def apply_helper_model(local_profile_path: str, registry: dict, data_scope: str = "public") -> dict:
+    """Point agents.tokensaver-light.model at the best healthy free model (atomic write)."""
+    chosen = select_helper(registry, data_scope=data_scope)
+    if not chosen:
+        raise RuntimeError("no healthy free model available for the requested scope")
+    with open(local_profile_path) as f:
+        local = json.load(f)
+    agents = local.setdefault("agents", {})
+    agent = agents.get("tokensaver-light")
+    if not isinstance(agent, dict):
+        raise RuntimeError("local profile has no agents.tokensaver-light")
+    old = agent.get("model")
+    new = f"{chosen['provider']}/{chosen['id']}#low"
+    agent["model"] = new
+    tmp = local_profile_path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(local, f, indent=2, ensure_ascii=False)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, local_profile_path)
+    return {"changed": old != new, "previous": old, "selected": f"{chosen['provider']}/{chosen['id']}", "model": new}

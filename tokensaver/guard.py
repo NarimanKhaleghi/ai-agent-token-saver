@@ -6,9 +6,20 @@ reappears (typically because some auto-sync/update helper restored an old
 backup).  It only touches items named in the tombstone file; new user edits and
 new additions are left alone.  Explicit restoration is a manual action (see
 `--list-tombstones` or the user's request), never automatic.
+
+Safety rules:
+- Never delete a whole shared directory (e.g. ~/.agents/skills) when only some
+  tombstoned entries reappear.  Remove only matching entries and leave any new
+  user-created skills untouched.
+- Never normalise a non-empty MCP container.  Missing `servers` is recreated as
+  an empty object (so legacy auto-sync helpers do not restore removed servers),
+  but newly added user servers are preserved.
+- Before mutating config or moving a file, copy it to a private guard backup
+  directory (mode 0700 / files 0600) inside the tokensaver data dir.
 """
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import os
@@ -34,53 +45,138 @@ def load_tombstones() -> dict:
 
 def _sha256_file(p: str) -> str | None:
     try:
-        return hashlib.sha256(open(p, "rb").read()).hexdigest()
+        with open(p, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
     except OSError:
         return None
+
+
+def _now() -> str:
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _stamp() -> str:
+    return datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
 
 
 def _log(action: str, detail: str) -> None:
     try:
         d = os.path.join(config.data_dir(), "logs")
         os.makedirs(d, mode=0o700, exist_ok=True)
-        with open(os.path.join(d, "guard.log"), "a") as f:
-            import datetime
-            f.write(json.dumps({"ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
-                                "action": action, "detail": detail}, ensure_ascii=False) + "\n")
-        os.chmod(os.path.join(d, "guard.log"), 0o600)
+        try:
+            os.chmod(d, 0o700)
+        except OSError:
+            pass
+        p = os.path.join(d, "guard.log")
+        with open(p, "a") as f:
+            f.write(json.dumps({"ts": _now(), "action": action, "detail": detail}, ensure_ascii=False) + "\n")
+        os.chmod(p, 0o600)
     except OSError:
         pass
+
+
+def _guard_archive_root() -> str:
+    root = os.path.join(config.data_dir(), "guard-archive")
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(root, 0o700)
+    except OSError:
+        pass
+    return root
+
+
+def _backup_file(path: str, tag: str) -> str | None:
+    """Copy a file into a private per-run backup directory before mutation."""
+    try:
+        if not os.path.isfile(path):
+            return None
+        root = os.path.join(_guard_archive_root(), f"{_stamp()}-{tag}")
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        os.chmod(root, 0o700)
+        dst = os.path.join(root, os.path.basename(path))
+        shutil.copy2(path, dst)
+        os.chmod(dst, 0o600)
+        return dst
+    except OSError:
+        return None
+
+
+def _trash_path(path: str, home: str) -> str | None:
+    """Move a removed item into the private guard archive instead of deleting it."""
+    try:
+        root = os.path.join(_guard_archive_root(), f"{_stamp()}-items")
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        os.chmod(root, 0o700)
+        try:
+            rel = os.path.relpath(path, home)
+        except ValueError:
+            rel = path.lstrip("/")
+        dst = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
+        if os.path.lexists(dst):
+            base = dst
+            n = 1
+            while os.path.lexists(dst):
+                dst = f"{base}.{n}"
+                n += 1
+        shutil.move(path, dst)
+        return dst
+    except OSError as e:
+        _log("error", f"could not archive {path}: {e}")
+        return None
+
+
+def _remove_entry(path: str, home: str, kind: str, enforce: bool) -> None:
+    if not enforce:
+        return
+    moved = _trash_path(path, home)
+    if moved:
+        _log(kind, f"{path} -> {moved}")
+
+
+def _is_hub_link(p: str) -> bool:
+    try:
+        if not os.path.islink(p):
+            return False
+        target = os.path.realpath(os.path.join(os.path.dirname(p), os.readlink(p)))
+        hub = os.path.realpath(os.path.join(config.home(), ".agents", "skills-hub"))
+        return os.path.commonpath([target, hub]) == hub
+    except Exception:
+        return False
 
 
 def guard(enforce: bool = False, home: str | None = None) -> dict:
     home = os.path.abspath(home or config.home())
     tb = load_tombstones()
     report: list[dict] = []
+    removed_skills = set(tb.get("removed_skill_ids", []))
 
     # --- opencode.json(c) -------------------------------------------------
     for cfg_file in config.opencode_config_files():
+        file_report: list[dict] = []
         try:
             text = open(cfg_file).read()
-            d0 = jsonc.loads(text)
+            jsonc.loads(text)
         except Exception:
             continue
         changed = False
 
         for prov in tb.get("removed_providers", []):
-            if "providers" in d0 and isinstance(d0["providers"], dict) and prov in d0["providers"]:
-                if len(d0["providers"]) == 1:
+            if "providers" in jsonc.loads(text) and isinstance(jsonc.loads(text)["providers"], dict) and prov in jsonc.loads(text)["providers"]:
+                if len(jsonc.loads(text)["providers"]) == 1:
                     text = jsonc.remove_object_key(text, ["providers"])
                 else:
                     text = jsonc.remove_object_key(text, ["providers", prov])
                 changed = True
-                report.append({"type": "removed-provider", "path": cfg_file, "id": prov})
+                file_report.append({"type": "removed-provider", "path": cfg_file, "id": prov})
 
+        d0 = jsonc.loads(text)
         m = d0.get("model")
         if isinstance(m, str) and any(m.startswith(p + "/") for p in tb.get("removed_providers", [])):
             fallback = tb.get("fallback_model") or FALLBACK_MODEL_DEFAULT
             text = jsonc.set_object_key(text, ["model"], fallback)
             changed = True
-            report.append({"type": "replaced-model", "path": cfg_file, "old": m, "new": fallback})
+            file_report.append({"type": "replaced-model", "path": cfg_file, "old": m, "new": fallback})
 
         removed_servers = tb.get("removed_mcp_servers", [])
         if removed_servers:
@@ -89,32 +185,38 @@ def guard(enforce: bool = False, home: str | None = None) -> dict:
                     if jsonc.find(text, "mcp", "servers", srv) is not jsonc._MISSING:
                         text = jsonc.remove_object_key(text, ["mcp", "servers", srv])
                         changed = True
-                        report.append({"type": "removed-mcp", "path": cfg_file, "id": srv})
+                        file_report.append({"type": "removed-mcp", "path": cfg_file, "id": srv})
                 except jsonc.JSONCError:
                     pass
-        # enforce the stable empty mcp container when tombstones exist, so
-        # auto-sync helpers that "restore missing mcp" cannot trigger.
-        if tb.get("enforce_empty_mcp", True) and removed_servers:
+            # Recreate only a missing container/servers object.  Never wipe
+            # newly added user servers or other mcp keys.
             try:
                 cur = jsonc.find(text, "mcp")
-                if cur is jsonc._MISSING or not isinstance(cur, dict) or set(cur.keys()) != {"servers"} or cur.get("servers") != {}:
+                if cur is jsonc._MISSING:
                     text = jsonc.set_object_key(text, ["mcp"], {"servers": {}})
                     changed = True
-                    report.append({"type": "normalized-mcp-container", "path": cfg_file})
+                    file_report.append({"type": "created-empty-mcp-container", "path": cfg_file})
+                elif isinstance(cur, dict):
+                    if "servers" not in cur:
+                        text = jsonc.set_object_key(text, ["mcp", "servers"], {})
+                        changed = True
+                        file_report.append({"type": "created-empty-mcp-servers", "path": cfg_file})
             except jsonc.JSONCError:
                 pass
 
         if changed:
             jsonc.loads(text)
             if enforce:
+                _backup_file(cfg_file, "config")
                 tmp = cfg_file + ".tokensaver.tmp"
-                open(tmp, "w").write(text)
+                with open(tmp, "w") as f:
+                    f.write(text)
                 os.chmod(tmp, 0o600)
                 os.replace(tmp, cfg_file)
-            _log("config-guard", json.dumps([r for r in report if r.get("path") == cfg_file], ensure_ascii=False))
+                _log("config-guard", json.dumps(file_report, ensure_ascii=False))
+            report.extend(file_report)
 
     # --- old skill IDs (removed symlinks/real dirs) -----------------------
-    removed_skills = set(tb.get("removed_skill_ids", []))
     if removed_skills:
         sdir = os.path.join(config.opencode_config_dir(), "skills")
         if os.path.isdir(sdir):
@@ -123,32 +225,32 @@ def guard(enforce: bool = False, home: str | None = None) -> dict:
                     continue
                 p = os.path.join(sdir, name)
                 report.append({"type": "removed-skill", "path": p, "id": name})
-                if enforce:
-                    try:
-                        if os.path.islink(p):
-                            os.unlink(p)
-                        elif os.path.isdir(p):
-                            shutil.rmtree(p)
-                        else:
-                            os.unlink(p)
-                        _log("removed-skill", p)
-                    except OSError as e:
-                        _log("error", f"{p}: {e}")
+                _remove_entry(p, home, "removed-skill", enforce)
 
     # --- tombstoned paths that must not exist -----------------------------
     for rel in tb.get("removed_paths", []):
         p = os.path.join(home, rel)
-        if os.path.lexists(p):
-            report.append({"type": "removed-path", "path": p})
-            if enforce:
-                try:
-                    if os.path.islink(p) or os.path.isfile(p):
-                        os.unlink(p)
-                    else:
-                        shutil.rmtree(p)
-                    _log("removed-path", p)
-                except OSError as e:
-                    _log("error", f"{p}: {e}")
+        if not os.path.lexists(p):
+            continue
+        if rel == ".agents/skills" and os.path.isdir(p) and not os.path.islink(p):
+            # Shared discovery directory: remove only tombstoned skills and
+            # old hub symlinks; preserve newly created user skills.
+            for name in sorted(os.listdir(p)):
+                ep = os.path.join(p, name)
+                if name in removed_skills or _is_hub_link(ep):
+                    report.append({"type": "removed-skill-entry", "path": ep})
+                    _remove_entry(ep, home, "removed-skill-entry", enforce)
+            try:
+                if not os.listdir(p):
+                    report.append({"type": "removed-empty-path", "path": p})
+                    if enforce:
+                        os.rmdir(p)
+                        _log("removed-empty-path", p)
+            except OSError:
+                pass
+            continue
+        report.append({"type": "removed-path", "path": p})
+        _remove_entry(p, home, "removed-path", enforce)
 
     # --- stale AGENTS.md fingerprint guard --------------------------------
     stale = tb.get("stale_agents_md_sha256")
@@ -159,6 +261,7 @@ def guard(enforce: bool = False, home: str | None = None) -> dict:
             report.append({"type": "restored-clean-AGENTS.md", "path": dst})
             if enforce:
                 try:
+                    _backup_file(dst, "agents")
                     shutil.copyfile(os.path.join(home, clean_src), dst)
                     os.chmod(dst, 0o600)
                     _log("restored-clean-AGENTS.md", dst)

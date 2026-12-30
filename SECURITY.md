@@ -24,6 +24,12 @@ private vulnerability reporting on the repository.
 - No automatic privacy/training setting changes and no enabling of `Use balance`.
 - Report data and local profiles stay under the user's XDG data/config directories (700/600) and are never
   pushed to GitHub.
+- Free/unknown-data-use helper agents are configured with file-tool permissions denied and are intended only
+  for bounded public packets. This is a policy boundary, not a proof that arbitrary text pasted by a parent
+  agent is public; never paste private code, customer data, credentials or full conversations into a free
+  helper. `freepool --probe` only sends synthetic public strings.
+- Guard/tombstone archive and compaction originals are stored under private 0700 directories with 0600 files;
+  old originals expire via `store_retention_hours`. Redact/rotate credentials before sharing any log/report.
 
 ## Coordinator/administrator notes
 

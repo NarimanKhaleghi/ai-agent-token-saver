@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly opt-in free-model qualification (tokensaver)
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=7days
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
