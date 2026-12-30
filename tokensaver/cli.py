@@ -8,7 +8,8 @@ import subprocess
 import sys
 
 from . import audit as audit_mod
-from . import backup, config, freepool, installer, managed, profiles, quota
+from . import diagnostics as diag_mod
+from . import backup, config, freepool, guard as guard_mod, installer, managed, profiles, quota
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -197,6 +198,21 @@ def cmd_models(a):
     return 0
 
 
+def cmd_diagnostics(a):
+    d = diag_mod.run(days=a.days)
+    md = diag_mod.to_markdown(d)
+    if a.json:
+        _print(d, True)
+    else:
+        print(md)
+    if a.save:
+        os.makedirs(os.path.dirname(a.save), mode=0o700, exist_ok=True)
+        with open(a.save, "w") as f:
+            f.write(md)
+        os.chmod(a.save, 0o600)
+    return 0
+
+
 def cmd_audit(a):
     data = audit_mod.audit()
     if a.json:
@@ -269,6 +285,15 @@ def cmd_default_model(a):
     return 0
 
 
+def cmd_guard(a):
+    if getattr(a, "list_tombstones", False):
+        print(json.dumps(guard_mod.load_tombstones(), indent=2, ensure_ascii=False))
+        return 0
+    res = guard_mod.guard(enforce=bool(getattr(a, "enforce", False)))
+    print(json.dumps(res, indent=2, ensure_ascii=False))
+    return 0
+
+
 def cmd_bench(a):
     from . import bench
     return bench.main_from_args(a)
@@ -289,9 +314,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("repair"); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_repair)
     p = sub.add_parser("freepool"); p.add_argument("--json", action="store_true"); p.add_argument("--offline", action="store_true"); p.set_defaults(func=cmd_freepool)
     p = sub.add_parser("models"); p.add_argument("--json", action="store_true"); p.add_argument("--save"); p.set_defaults(func=cmd_models)
+    p = sub.add_parser("diagnostics"); p.add_argument("--days", type=int, default=14); p.add_argument("--json", action="store_true"); p.add_argument("--save"); p.set_defaults(func=cmd_diagnostics)
     p = sub.add_parser("audit"); p.add_argument("--json", action="store_true"); p.add_argument("--save"); p.set_defaults(func=cmd_audit)
     p = sub.add_parser("quality"); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_quality)
     p = sub.add_parser("default-model"); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_default_model)
+    p = sub.add_parser("guard"); p.add_argument("--enforce", action="store_true"); p.add_argument("--list-tombstones", action="store_true"); p.set_defaults(func=cmd_guard)
     p = sub.add_parser("bench"); p.add_argument("--task", default="log_canary"); p.add_argument("--model"); p.add_argument("--profile"); p.add_argument("--max-rolling-increase", type=float, default=35.0); p.add_argument("--json", action="store_true"); p.add_argument("--save"); p.add_argument("--dry-run", action="store_true"); p.set_defaults(func=cmd_bench)
     return ap
 

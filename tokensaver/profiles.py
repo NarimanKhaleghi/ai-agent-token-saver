@@ -5,7 +5,7 @@ import json
 import os
 from typing import Any
 
-BUILTIN_PROFILES = ("observe", "conservative", "balanced", "lab")
+BUILTIN_PROFILES = ("observe", "conservative", "balanced", "lab", "l1-only")
 
 
 class ProfileError(ValueError):

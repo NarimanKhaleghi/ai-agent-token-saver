@@ -81,7 +81,6 @@ function isFreeModel(model: AnyRecord | undefined | null, registryFree: Set<stri
   if (!model) return false
   const id = String(model.id ?? model.modelID ?? "")
   const prov = String(model.providerID ?? "")
-  if (prov === "free-oc") return true
   if (id.endsWith("-free") || id.includes("contributor-free")) return true
   if (id === "big-pickle" || id === "grok-code") return true
   if (registryFree.has(`${prov}/${id}`)) return true

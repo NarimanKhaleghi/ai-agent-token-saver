@@ -62,7 +62,7 @@ describe("plugin", () => {
   })
 
   test("L1 bypasses free models", () => {
-    const ev = contextEvent({ providerID: "free-oc", id: "deepseek-v4.1-flash-free" })
+    const ev = contextEvent({ providerID: "custom", id: "deepseek-v4.1-flash-free" })
     hooks["session:context"](ev)
     const content = Array.from({ length: 400 }, (_, i) => `line ${i} ` + "y".repeat(80)).join("\n")
     const tev: any = { tool: "shell", status: "completed", sessionID: "ses_test", result: { content, metadata: {} } }

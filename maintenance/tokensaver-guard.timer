@@ -1,0 +1,11 @@
+[Unit]
+Description=Run tokensaver tombstone guard every 10 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+AccuracySec=1min
+Unit=tokensaver-guard.service
+
+[Install]
+WantedBy=timers.target

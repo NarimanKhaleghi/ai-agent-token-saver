@@ -42,14 +42,14 @@ class JSONCTest(unittest.TestCase):
         self.assertEqual(COMPLEX, COMPLEX)
 
     def test_set_existing_preserves_comments(self):
-        out = jsonc.set_object_key(COMPLEX, ["model"], "free-oc/deepseek")
-        self.assertEqual(jsonc.loads(out)["model"], "free-oc/deepseek")
+        out = jsonc.set_object_key(COMPLEX, ["model"], "custom/deepseek")
+        self.assertEqual(jsonc.loads(out)["model"], "custom/deepseek")
         self.assertIn("// top comment", out)
         self.assertIn("/* block\n     comment */", out)
         self.assertIn("// trailing comment", out)
         self.assertIn("// keep this note", out)
         # only model value changed
-        self.assertEqual(COMPLEX.replace('"some/model"', '"free-oc/deepseek"'), out)
+        self.assertEqual(COMPLEX.replace('"some/model"', '"custom/deepseek"'), out)
 
     def test_set_new_key(self):
         out = jsonc.set_object_key(COMPLEX, ["compaction", "keep", "tokens"], 24000)

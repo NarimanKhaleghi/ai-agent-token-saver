@@ -251,7 +251,7 @@ def run_log_benchmark(models: list[str], profiles: list[str | None], timeout: in
     results = []
     aborted = None
     for model in models:
-        is_paid = not (model.split("/", 1)[1].endswith("-free") or "contributor-free" in model or model.startswith("free-oc/"))
+        is_paid = not (model.split("/", 1)[1].endswith("-free") or "contributor-free" in model)
         for profile in profiles:
             q_before = _quota_snapshot()
             roll = _pct(q_before, "rolling")

@@ -68,6 +68,7 @@ python3 uninstall.py --yes --purge-data   # also remove reports/backups (explici
 | `observe` (default) | on, pass-through | off | off | `update: notify` only | off |
 | `conservative` | on | new huge shell/execute output for paid models only; exact original saved | off | `compaction.keep.tokens=24000` | off |
 | `balanced` | on | same, lower threshold | old large tool results replaced by deterministic pointer | + `compaction.buffer="20%"`, smaller `tool_output` caps | off |
+| `l1-only` | on | balanced thresholds | off | none (`null`) | off |
 | `lab` | on | aggressive thresholds | aggressive | aggressive | on (`public-only`) |
 
 **Free models bypass L1 and L2 by default** (`free_models_bypass: true`): sessions on free-tier models get the
@@ -109,6 +110,15 @@ causes compaction to be skipped (fail-safe).
 - After deleting and reinstalling OpenCode, reinstall tokensaver with one command:
   `python3 install.py --profile balanced --yes` (or `python3 -m tokensaver apply-local --yes` for a private
   local profile stored outside the repo).
+
+## Tombstone guard and diagnostics
+
+- `python3 -m tokensaver diagnostics` ranks real token bottlenecks from local OpenCode history (server-recorded
+  token/cache totals, compaction counts, tool-result footprint) without external services.
+- For private deployments that removed heavy components, `python3 -m tokensaver guard --enforce` keeps a
+  `tombstones.json` list enforced: removed MCP servers/providers/skills/paths cannot silently reappear through
+  auto-sync or updates. Explicit restoration remains a manual decision. A sample user timer can run it every
+  10 minutes (`maintenance/tokensaver-guard.*`).
 
 ## Free-model pool and helpful subagents
 

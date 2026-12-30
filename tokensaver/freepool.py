@@ -97,49 +97,6 @@ def _go_free_models(go_catalog: list[dict] | None) -> list[dict]:
     return out
 
 
-def _free_oc_lane(opencode_config_text: str | None, home: str) -> list[dict]:
-    if not opencode_config_text:
-        return []
-    from . import jsonc
-    try:
-        data = jsonc.loads(opencode_config_text)
-    except Exception:
-        return []
-    prov = ((data.get("providers") or {}).get("free-oc") or {})
-    base = ((prov.get("settings") or {}).get("baseURL")) or ""
-    if "127.0.0.1" not in base and "localhost" not in base:
-        return []
-    lanes = []
-    for mid, m in (prov.get("models") or {}).items():
-        lanes.append({
-            "id": mid, "provider": "free-oc", "lane": "free-oc",
-            "name": m.get("name") or mid, "free": True, "training": None, "zdr": None,
-            "limited_regions": None, "context": (m.get("limit") or {}).get("context"),
-            "tools": True, "source": "custom-provider",
-        })
-    return lanes
-
-
-def _health_from_free_oc(home: str, now_ms: float) -> dict[str, dict]:
-    p = os.path.join(home, ".local/state/free-oc/quota.json")
-    out = {}
-    try:
-        q = json.load(open(p))
-        buckets = q.get("buckets") or {}
-        for k, v in buckets.items():
-            mid = v.get("model") or k.split("|")[0]
-            until = v.get("until") or 0
-            st = v.get("status")
-            entry = out.setdefault(mid, {"status": "healthy", "cooldown_until": None, "last_error": None})
-            if until > now_ms:
-                entry.update({"status": "cooldown", "cooldown_until": until, "last_error": f"{st} {v.get('type')}"})
-            elif st and st >= 400:
-                entry.update({"status": "unknown", "last_error": f"{st} {v.get('type')} (cooldown expired)"})
-    except Exception:
-        pass
-    return out
-
-
 def build_registry(profile_free_pool: dict, home: str | None = None, offline: bool = False) -> dict:
     home = os.path.abspath(home or config.home())
     now = datetime.datetime.now().astimezone()
@@ -173,13 +130,6 @@ def build_registry(profile_free_pool: dict, home: str | None = None, offline: bo
             pass
     catalog = _models_dev_catalog(config.opencode_db_path())
 
-    cfg_text = None
-    for p in config.opencode_config_files():
-        try:
-            cfg_text = open(p).read()
-        except Exception:
-            pass
-
     models: list[dict] = []
     seen = set()
 
@@ -195,10 +145,7 @@ def build_registry(profile_free_pool: dict, home: str | None = None, offline: bo
         add(m, "opencode-native")
     for m in _go_free_models(go_cat):
         add(m, "go")
-    for m in _free_oc_lane(cfg_text, home):
-        add(m, "free-oc")
 
-    free_oc_health = _health_from_free_oc(home, now_ms)
     probe_cache = {}
     try:
         probe_cache = json.load(open(os.path.join(config.data_dir(), "free-probes.json")))
@@ -230,25 +177,9 @@ def build_registry(profile_free_pool: dict, home: str | None = None, offline: bo
         if m.get("limited_regions") is True and not allow_regions:
             status = "excluded" if status == "eligible" else status
             reasons.append("limited regions (never bypassed)")
-        if m.get("lane") == "free-oc":
-            h = free_oc_health.get(m["id"])
-            if h:
-                if h["status"] == "cooldown":
-                    if status == "eligible":
-                        status = "cooldown"
-                    m["cooldown_until"] = h["cooldown_until"]
-                    reasons.append(h["last_error"] or "cooldown")
-                elif h["status"] == "unknown" and status == "eligible":
-                    status = "unknown"
-                    reasons.append(h["last_error"] or "last probe failed")
-            else:
-                if status == "eligible":
-                    status = "unprobed"  # never used until qualified
-                    reasons.append("not yet qualified by health+tools probe")
-        else:
-            if status == "eligible":
-                status = "unprobed"
-                reasons.append("not yet qualified by health+tools probe")
+        if status == "eligible":
+            status = "unprobed"
+            reasons.append("not yet qualified by health+tools probe")
         pc = probe_cache.get(f"{m['provider']}/{m['id']}")
         if pc and pc.get("status") == "healthy" and status in ("unprobed", "unknown"):
             status = "healthy"
@@ -294,7 +225,7 @@ def select_helper(registry: dict, data_scope: str = "public") -> dict | None:
         cands.append(m)
     def score(m: dict) -> tuple:
         # prefer native official lane, non-training, zdr, big context, small id for determinism
-        lane_rank = {"opencode-native": 0, "opencode-go": 1, "free-oc": 2}.get(m.get("lane"), 3)
+        lane_rank = {"opencode-native": 0, "opencode-go": 1}.get(m.get("lane"), 2)
         return (lane_rank, 1 if m.get("training") else 0, 1 if m.get("zdr") else 0,
                 -(m.get("context") or 0), m["id"])
     cands.sort(key=score)

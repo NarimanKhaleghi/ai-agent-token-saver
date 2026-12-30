@@ -114,7 +114,7 @@ def _processes() -> list[dict]:
     try:
         r = subprocess.run(["ps", "-eo", "pid,ppid,rss,etime,args"], capture_output=True, text=True, timeout=10)
         for line in r.stdout.splitlines()[1:]:
-            if any(k in line for k in ("playwright-mcp", "figma/relay.py", "browse mcp", "opencode-cli serve", "free-oc/gateway", "web-mcp")):
+            if any(k in line for k in ("playwright-mcp", "figma/relay.py", "browse mcp", "opencode-cli serve", "web-mcp")):
                 parts = line.strip().split(None, 4)
                 if len(parts) >= 5:
                     out.append({"pid": parts[0], "ppid": parts[1], "rss_kb": int(parts[2]) if parts[2].isdigit() else None,
