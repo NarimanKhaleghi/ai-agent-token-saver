@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly read-only tokensaver update check (no auto-install)
+
+[Timer]
+OnBootSec=20min
+OnUnitActiveSec=7days
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
