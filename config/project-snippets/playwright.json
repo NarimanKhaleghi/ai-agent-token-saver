@@ -1,0 +1,12 @@
+{
+  "mcp": {
+    "servers": {
+      "playwright": {
+        "type": "local",
+        "command": [
+          "<HOME>/.agents/mcp/playwright/launch-playwright-mcp.sh"
+        ]
+      }
+    }
+  }
+}

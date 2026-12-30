@@ -1,0 +1,13 @@
+{
+  "mcp": {
+    "servers": {
+      "figma": {
+        "type": "local",
+        "command": [
+          "/usr/bin/python3",
+          "<HOME>/.agents/mcp/figma/launcher.py"
+        ]
+      }
+    }
+  }
+}

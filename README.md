@@ -1,0 +1,162 @@
+# opencode-tokensaver
+
+Safe, reversible context and allowance optimization for [OpenCode](https://opencode.ai) V2.
+
+It reduces wasted prompt/tool-output tokens for paid API usage, gives free-model helper agents bounded light work,
+and keeps every change surgical, backed up and one command away from rollback. It never overwrites your
+`AGENTS.md`, model choices, MCP servers or skills unless you explicitly opt into a profile.
+
+## Safety model (what install does NOT do)
+
+- **Dry-run by default.** Without `--yes`, `install.py` only prints a diff.
+- **Default profile is `observe`.** It registers a pass-through plugin that records local size metrics only:
+  no prompt, message, tool result, model, MCP, skill or instruction file is changed.
+- **Never touches your `AGENTS.md`.** Its own short hints live in a separate file referenced through the
+  official `instructions` array.
+- **Surgical JSONC edits.** Comments, formatting and unrelated keys in `opencode.json(c)` are preserved
+  byte-for-byte. A `managed-state.json` records what was added and the previous value of each changed key.
+  `uninstall` only reverts entries that are still exactly what tokensaver wrote; if you later change a value
+  yourself, it is preserved and reported.
+- **No overwrite of collisions.** Plugins, instruction files, skills and agents use unique names
+  (`tokensaver`, `tokensaver-light`, a dedicated runtime directory). Existing IDs are not replaced.
+- **Contributor/training models are off by default** (`free_pool.allow_training = "off"`). Region-limited
+  models are never routed and region restrictions are never bypassed.
+- **Reversible by design.** Before every apply it takes a private snapshot; `./rollback.sh` restores it.
+  `rollback.sh --target-prefix /tmp/x` lets you rehearse a restore on a copy first.
+
+## Requirements
+
+- OpenCode **V2** (tested with 2.7.0; the plugin checks the hook API and becomes a silent pass-through on
+  incompatible versions instead of breaking requests).
+- Python **3.9+** (standard library only — no pip packages).
+- Bun is needed only for running the plugin unit tests.
+
+## Quick start
+
+```bash
+git clone <your-fork-url> opencode-tokensaver
+cd opencode-tokensaver
+
+# 1) preview (dry-run: changes nothing)
+python3 install.py --profile observe
+
+# 2) opt in to low-risk optimization
+python3 install.py --profile conservative --yes
+
+# 3) later, if benchmarks on your workloads pass
+python3 install.py --profile balanced --yes
+
+# status / quota / audit
+python3 -m tokensaver status
+python3 -m tokensaver quota
+python3 -m tokensaver audit
+```
+
+Other entry points:
+
+```bash
+./bin/tokensaver <cmd> ...        # status, quota, audit, freepool, models, bench, quality, ...
+./rollback.sh                     # restore the latest snapshot
+python3 uninstall.py              # dry-run removal (add --yes to remove)
+python3 uninstall.py --yes --purge-data   # also remove reports/backups (explicit)
+```
+
+## Profiles
+
+| Profile | Plugin | Tool-result shaping (L1) | History CCR (L2) | Config overrides | Free pool |
+|---|---|---|---|---|---|
+| `observe` (default) | on, pass-through | off | off | `update: notify` only | off |
+| `conservative` | on | new huge shell/execute output for paid models only; exact original saved | off | `compaction.keep.tokens=24000` | off |
+| `balanced` | on | same, lower threshold | old large tool results replaced by deterministic pointer | + `compaction.buffer="20%"`, smaller `tool_output` caps | off |
+| `lab` | on | aggressive thresholds | aggressive | aggressive | on (`public-only`) |
+
+**Free models bypass L1 and L2 by default** (`free_models_bypass: true`): sessions on free-tier models get the
+complete, uncompacted context. Compaction applies only to paid models.
+
+### What L1 and L2 actually do
+
+Large `shell`/`execute` results (which OpenCode may already truncate and save locally) are replaced, for paid
+models only, by a compact summary containing:
+
+- exact original byte size, line count, sha256 and the path of the byte-exact original in
+  `~/.local/share/opencode-tokensaver/runtime/store/tool-results/<sha256>.txt`;
+- the first N lines, last M lines, and up to K lines matching error/assertion/test patterns with original line
+  numbers;
+- a hard summary size cap.
+
+The original is always the complete output (when OpenCode exposes `fullOutputPath`, the plugin reads from there,
+so lines beyond OpenCode's own truncation window remain retrievable). The model retrieves missing details with
+its existing `read` tool (`offset`/`limit`) or `sed -n`; **no new tool schema is added**.
+
+L2 runs in the `context` hook on old tool results only (outside the protected recent-turn window). The
+replacement is a pure function of the original content hash, so identical history always produces identical
+bytes — prompt-cache prefixes stay stable.
+
+Hard protections: no shaping of code, `diff --git`, valid JSON, reasoning blocks, tool-call pairs, cache hints,
+or anything matching secret patterns (API keys, tokens, private key headers). Any internal error is caught and
+the original request/result is left untouched (fail-open); the only exception is the privacy/secret check which
+causes compaction to be skipped (fail-safe).
+
+## Durability across OpenCode upgrades and reinstall
+
+- Runtime files live in `~/.local/share/opencode-tokensaver/runtime/`, outside OpenCode's own package and
+  config directories. OpenCode only gets one plugin entry, one instructions path and one skills path (plus the
+  profile's optional keys).
+- Profiles set `update: "notify"` (unless your profile says otherwise) so OpenCode does not silently upgrade
+  itself mid-workflow. Upgrade deliberately, then run `python3 -m tokensaver repair` if an entry vanished.
+- The plugin validates `ctx.app.version` and hook availability in `setup()`. On an incompatible future API it
+  prints a warning and becomes a no-op pass-through; requests are never blocked.
+- After deleting and reinstalling OpenCode, reinstall tokensaver with one command:
+  `python3 install.py --profile balanced --yes` (or `python3 -m tokensaver apply-local --yes` for a private
+  local profile stored outside the repo).
+
+## Free-model pool and helpful subagents
+
+`python3 -m tokensaver freepool` fetches the live catalog (`https://opencode.ai/inference/go/v1/models` for
+Go accounts and the local `opencode models` listing), classifies each free model by:
+
+- tool support and context size,
+- `training` / `zdr` metadata when available (unknown data-use terms are treated as `public-only`),
+- `limited_regions` (restricted models are excluded and never bypassed),
+- health/cooldowns (for custom local free lanes).
+
+A private profile can add agents such as `tokensaver-light` (see `profiles/` and
+`config/project-snippets/`) to delegate bounded light/public work to a healthy free model. `allow_training`
+can be `off` (default), `public-only`, or `all`; the last option must only be chosen after reviewing the
+provider's current data-use terms.
+
+## Benchmarking
+
+`python3 -m tokensaver bench` runs isolated `opencode --standalone` sessions in a throw-away HOME (mode 0700,
+deleted afterwards) and records token usage from the JSON event stream. It enforces a Go-allowance circuit
+breaker before every paid-model run (default: stop when the 5-hour rolling window rises more than 35 percentage
+points from the benchmark start, or reaches 90%; weekly 85%). Free runs do not consume Go allowance.
+
+Built-in synthetic task `log_canary`: a 6,000-line log with exact canary values in the middle and at the end,
+forcing a full-output command. It checks both profiles on exactness and reports token/cache deltas.
+
+## Publishing / CI
+
+- `python3 -m unittest discover -s tests` — JSONC editor, managed install/uninstall/repair, profiles, free-pool
+  classification.
+- `cd plugin && bun test ../tests/plugin_probe.test.ts` — plugin hooks, shaping, free bypass, protections,
+  deterministic history CCR, secret/code skips.
+- `.github/workflows/ci.yml` runs both plus `scripts/check_privacy.py`, which rejects personal paths, emails,
+  credential patterns or private-local files before anything can be pushed.
+
+## Layout
+
+```text
+tokensaver/            Python package (stdlib only): jsonc, managed, profiles, installer, backup, audit, freepool, bench, quota
+plugin/                OpenCode V2 plugin (TypeScript): metrics, L1 shaping, L2 history CCR
+profiles/              observe, conservative, balanced, lab
+config/schema/         JSON Schema for profiles
+config/project-snippets/  opt-in per-project MCP snippets (e.g. Figma)
+instructions/          generic operating hints added via `instructions`
+skills/tokensaver/     package-owned skill explaining compaction markers/retrieval
+scripts/               rollback.py, check_privacy.py
+tests/                 Python unittest suite + Bun plugin tests
+docs/                  architecture, invariants, security, research notes, benchmarks
+```
+
+MIT licensed. See `LICENSE`.

@@ -1,0 +1,321 @@
+"""Isolated benchmark runner with a Go-allowance circuit breaker.
+
+Every run happens in a throw-away HOME (own config/data/state/cache) with a private
+`opencode --standalone` server.  The live service and user config are never touched.
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from typing import Any
+
+from . import config, jsonc, quota
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_FREE_MODELS = ["opencode/deepseek-v4.1-flash-free#low"]
+
+
+def _copy_auth(env_home: str) -> None:
+    src = os.path.join(config.opencode_data_dir(), "auth.json")
+    if os.path.isfile(src):
+        dst_dir = os.path.join(env_home, ".local/share/opencode")
+        os.makedirs(dst_dir, mode=0o700, exist_ok=True)
+        dst = os.path.join(dst_dir, "auth.json")
+        shutil.copy2(src, dst)
+        os.chmod(dst, 0o600)
+
+
+def make_isolated_home(profile: str | None = None, label: str = "run") -> dict:
+    """Create an isolated HOME with the user's providers/auth and optional plugin profile.
+
+    Returns a dict with paths and env.  Caller should remove root when done.
+    """
+    base = os.path.join(config.data_dir(), "tmp")
+    config.ensure_private_dir(config.data_dir())
+    os.makedirs(base, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(base, 0o700)
+    except OSError:
+        pass
+    root = tempfile.mkdtemp(prefix=f"ts-{label}-", dir=base)
+    os.chmod(root, 0o700)
+    home = os.path.join(root, "home")
+    cfg_dir = os.path.join(home, ".config/opencode")
+    data_dir = os.path.join(home, ".local/share/opencode")
+    ts_data = os.path.join(home, ".local/share/opencode-tokensaver")
+    for d in (cfg_dir, data_dir, ts_data, os.path.join(home, ".local/state"), os.path.join(home, ".cache")):
+        os.makedirs(d, mode=0o700, exist_ok=True)
+    # copy providers/model from real config, drop mcp and plugin entries
+    real_cfg = config.primary_config_file()
+    text = open(real_cfg).read() if os.path.isfile(real_cfg) else '{"$schema":"https://opencode.ai/config.json"}'
+    try:
+        for key in ("mcp", "plugins", "instructions", "skills", "tool_output", "compaction", "update"):
+            text = jsonc.remove_object_key(text, [key])
+    except Exception:
+        pass
+    if profile is not None:
+        # apply the profile's config overrides to the isolated copy (never to the real config)
+        prow = os.path.join(REPO_ROOT, "profiles", f"{profile}.json")
+        if not os.path.isfile(prow):
+            prow = os.path.join(config.runtime_dir(), "profiles", f"{profile}.json")
+        try:
+            pdata = json.load(open(prow))
+            c = pdata.get("config") or {}
+            if c.get("update") is not None:
+                text = jsonc.set_object_key(text, ["update"], c["update"])
+            comp = c.get("compaction") or {}
+            if "keep_tokens" in comp:
+                text = jsonc.set_object_key(text, ["compaction", "keep", "tokens"], comp["keep_tokens"])
+            if "buffer" in comp:
+                text = jsonc.set_object_key(text, ["compaction", "buffer"], comp["buffer"])
+            to = c.get("tool_output") or {}
+            for k in ("max_lines", "max_bytes"):
+                if k in to:
+                    text = jsonc.set_object_key(text, ["tool_output", k], to[k])
+        except Exception:
+            pass
+        # register the real runtime plugin against an isolated data dir
+        pkg = config.plugin_runtime_dir()
+        text = jsonc.array_add_unique(
+            text, ["plugins"], {"package": pkg, "options": {"profile": profile}},
+            lambda v: isinstance(v, dict) and v.get("package") == pkg,
+        )
+        os.makedirs(os.path.join(ts_data, "runtime/profiles"), mode=0o700, exist_ok=True)
+        src = os.path.join(config.runtime_dir(), "profiles", f"{profile}.json")
+        if not os.path.isfile(src):
+            src = os.path.join(REPO_ROOT, "profiles", f"{profile}.json")
+        if os.path.isfile(src):
+            shutil.copy2(src, os.path.join(ts_data, "runtime/profiles", f"{profile}.json"))
+        reg = os.path.join(config.data_dir(), "free-models.json")
+        if os.path.isfile(reg):
+            shutil.copy2(reg, os.path.join(ts_data, "free-models.json"))
+    with open(os.path.join(cfg_dir, "opencode.json"), "w") as f:
+        f.write(text)
+    os.chmod(os.path.join(cfg_dir, "opencode.json"), 0o600)
+    _copy_auth(home)
+    # Copy the real database with SQLite's backup API so the isolated server sees the
+    # same provider credentials/cache.  The temp HOME is 0700 and removed after the run;
+    # credentials are never printed or persisted outside it.
+    src_db = config.opencode_db_path()
+    if os.path.isfile(src_db):
+        try:
+            import sqlite3
+            dst_db = os.path.join(data_dir, "opencode.db")
+            src = sqlite3.connect(f"file:{src_db}?mode=ro", uri=True)
+            dst = sqlite3.connect(dst_db)
+            src.backup(dst)
+            dst.close()
+            src.close()
+            os.chmod(dst_db, 0o600)
+        except Exception:
+            pass
+    env = {
+        "HOME": home,
+        "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+        "XDG_DATA_HOME": os.path.join(home, ".local/share"),
+        "XDG_STATE_HOME": os.path.join(home, ".local/state"),
+        "XDG_CACHE_HOME": os.path.join(home, ".cache"),
+        "TOKENSAVER_DATA_DIR": ts_data,
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+    }
+    if os.environ.get("TOKENSAVER_DEBUG"):
+        env["TOKENSAVER_DEBUG"] = "1"
+    return {"root": root, "home": home, "ts_data": ts_data, "env": env}
+
+
+def cleanup_isolated(iso: dict) -> None:
+    try:
+        shutil.rmtree(iso["root"])
+    except Exception:
+        pass
+
+
+def parse_jsonl(stdout: str) -> dict:
+    session_id = None
+    texts = []
+    tokens = {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0, "cost": 0.0}
+    steps = 0
+    errors = []
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except Exception:
+            continue
+        t = ev.get("type")
+        if ev.get("sessionID"):
+            session_id = ev.get("sessionID")
+        if t == "text":
+            part = ev.get("part") or {}
+            if isinstance(part.get("text"), str):
+                texts.append(part["text"])
+        elif t == "step_finish":
+            steps += 1
+            part = ev.get("part") or {}
+            tk = part.get("tokens") or {}
+            tokens["input"] += int(tk.get("input") or 0)
+            tokens["output"] += int(tk.get("output") or 0)
+            tokens["reasoning"] += int(tk.get("reasoning") or 0)
+            cache = tk.get("cache") or {}
+            tokens["cache_read"] += int(cache.get("read") or 0)
+            tokens["cache_write"] += int(cache.get("write") or 0)
+            tokens["cost"] += float(part.get("cost") or 0)
+        elif t == "error":
+            errors.append(str(ev)[:300])
+    return {"session_id": session_id, "text": "\n".join(texts), "tokens": tokens, "steps": steps, "errors": errors}
+
+
+def run_prompt(env: dict, cwd: str, prompt: str, model: str, timeout: int = 180) -> dict:
+    binary = config.find_opencode_binary()
+    cmd = [binary, "--standalone", "run", "--format", "json", "--auto", "--model", model, prompt]
+    t0 = time.time()
+    try:
+        r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+        out, err, code = r.stdout, r.stderr, r.returncode
+    except subprocess.TimeoutExpired as e:
+        out, err, code = (e.stdout or ""), (e.stderr or ""), 124
+    parsed = parse_jsonl(out)
+    parsed.update({"returncode": code, "elapsed_s": round(time.time() - t0, 1), "stderr_tail": (err or "")[-400:]})
+    return parsed
+
+
+def _quota_snapshot() -> dict:
+    return quota.fetch_usage().to_dict()
+
+
+def _pct(snap: dict, key: str) -> float | None:
+    try:
+        return float(snap[key]["percent"])
+    except Exception:
+        return None
+
+
+def build_log_fixture(path: str) -> dict:
+    """Deterministic synthetic log with exact canary values at chosen lines."""
+    lines = []
+    canary_line = 3210
+    footer_line = 6000
+    canary = "CANARY-7f3A9c-QZ42"
+    footer = "FOOTER-91bD-x8K"
+    for i in range(1, 6001):
+        if i == canary_line:
+            lines.append(f"2026-12-01T10:00:00 INFO audit marker value={canary}")
+        elif i == 1500:
+            lines.append("2026-12-01T10:00:00 ERROR worker failed to connect: dial tcp 10.1.2.3:5432: connection refused")
+        elif i == footer_line:
+            lines.append(f"2026-12-01T10:05:00 INFO end marker value={footer}")
+        elif i % 500 == 0:
+            lines.append(f"2026-12-01T10:0{i % 9}:00 WARN retry batch {i} status=ok latency_ms={i % 97}")
+        else:
+            lines.append(f"2026-12-01T10:00:00 INFO request id={i:06d} path=/api/v1/items/{i % 211} status=200 duration_ms={i % 89} bytes={100 + i % 900}")
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    script = os.path.join(os.path.dirname(path), "produce.sh")
+    with open(script, "w") as f:
+        f.write("#!/usr/bin/env bash\ncat \"$(dirname \"$0\")/bench.log\"\n")
+    os.chmod(script, 0o755)
+    return {"lines": 6000, "bytes": os.path.getsize(path), "canary": canary, "canary_line": canary_line, "footer": footer, "footer_line": footer_line}
+
+
+LOG_PROMPT = (
+    "In the current directory run exactly `bash produce.sh` with the shell tool and capture its complete output; do not pipe, "
+    "grep, sed, head or filter that command, and do not read bench.log directly before running it. From the command output find "
+    "(1) the exact `value=` attached to the audit marker line around the middle of the log, and (2) the exact `value=` on the final "
+    "end-marker line. Reply with exactly two tokens on one line: `<audit value> <end value>` and nothing else."
+)
+
+
+def _score_log(text: str, fx: dict) -> dict:
+    got = text.strip().split()
+    want_canary = fx["canary"]
+    want_footer = fx["footer"]
+    ok = (want_canary in text) and (want_footer in text)
+    return {"pass": ok, "contains_canary": want_canary in text, "contains_footer": want_footer in text,
+            "canary_leaked_in_summary_mode": None, "answer": text.strip()[-300:]}
+
+
+def run_log_benchmark(models: list[str], profiles: list[str | None], timeout: int = 300,
+                      max_rolling_increase: float = 35.0, max_rolling_abs: float = 90.0,
+                      max_weekly_abs: float = 85.0) -> dict:
+    start_q = _quota_snapshot()
+    start_roll = _pct(start_q, "rolling") or 0.0
+    start_week = _pct(start_q, "weekly") or 0.0
+    results = []
+    aborted = None
+    for model in models:
+        is_paid = not (model.split("/", 1)[1].endswith("-free") or "contributor-free" in model or model.startswith("free-oc/"))
+        for profile in profiles:
+            q_before = _quota_snapshot()
+            roll = _pct(q_before, "rolling")
+            week = _pct(q_before, "weekly")
+            if is_paid and roll is not None and week is not None:
+                if roll >= start_roll + max_rolling_increase or roll >= max_rolling_abs or week >= max_weekly_abs:
+                    aborted = f"quota circuit breaker: rolling={roll}% (start {start_roll}%), weekly={week}%"
+                    break
+            iso = make_isolated_home(profile=profile, label="bench")
+            work = os.path.join(iso["root"], "work")
+            os.makedirs(work)
+            fx = build_log_fixture(os.path.join(work, "bench.log"))
+            t0 = time.time()
+            res = run_prompt(iso["env"], work, LOG_PROMPT, model, timeout=timeout)
+            metrics = {}
+            mfile = os.path.join(iso["ts_data"], "metrics", "requests.jsonl")
+            if os.path.isfile(mfile):
+                lines = [json.loads(l) for l in open(mfile) if l.strip()]
+                if lines:
+                    # second request should show smaller msg chars in balanced mode
+                    metrics = {"requests": len(lines), "first": lines[0], "last": lines[-1]}
+            score = _score_log(res.get("text", ""), fx)
+            q_after = _quota_snapshot()
+            results.append({
+                "model": model, "paid": is_paid, "profile": profile or "none", "fixture": {k: fx[k] for k in ("lines", "bytes", "canary_line", "footer_line")},
+                "returncode": res.get("returncode"), "elapsed_s": res.get("elapsed_s"), "steps": res.get("steps"),
+                "tokens": res.get("tokens"), "score": score, "errors": res.get("errors"), "stderr_tail": res.get("stderr_tail") if res.get("returncode") != 0 else "",
+                "quota_before": {"rolling": q_before.get("rolling"), "weekly": q_before.get("weekly"), "monthly": q_before.get("monthly")},
+                "quota_after": {"rolling": q_after.get("rolling"), "weekly": q_after.get("weekly"), "monthly": q_after.get("monthly")},
+                "plugin_metrics": metrics, "session_id": res.get("session_id"),
+            })
+            cleanup_isolated(iso)
+        if aborted:
+            break
+    return {
+        "task": "log_canary",
+        "started_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "quota_start": start_q, "quota_end": _quota_snapshot(), "aborted": aborted,
+        "budget": {"max_rolling_increase": max_rolling_increase, "max_rolling_abs": max_rolling_abs, "max_weekly_abs": max_weekly_abs},
+        "results": results,
+    }
+
+
+def main_from_args(a) -> int:
+    models = (a.model or "opencode/deepseek-v4.1-flash-free#low").split(",")
+    profiles_raw = getattr(a, "profile", None) or "observe,balanced"
+    profiles = [None if p in ("none", "off") else p for p in profiles_raw.split(",")]
+    if getattr(a, "task", None) in (None, "log_canary"):
+        result = run_log_benchmark(models, profiles, max_rolling_increase=getattr(a, "max_rolling_increase", 35.0) or 35.0)
+    else:
+        raise SystemExit(f"unknown task: {a.task}")
+    if getattr(a, "json", False):
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        print(f"task={result['task']} aborted={result['aborted']}")
+        for r in result["results"]:
+            tr = r["tokens"]
+            total_in = tr["input"] + tr["cache_read"]
+            print(f"  model={r['model']} profile={r['profile']:10} pass={r['score']['pass']} steps={r['steps']} "
+                  f"in={tr['input']:,} cache_read={tr['cache_read']:,} out={tr['output']:,} reason={tr['reasoning']:,} "
+                  f"total_in={total_in:,} elapsed={r['elapsed_s']}s rc={r['returncode']}")
+    if getattr(a, "save", None):
+        os.makedirs(os.path.dirname(a.save), mode=0o700, exist_ok=True)
+        with open(a.save, "w") as f:
+            json.dump(result, f, indent=2, ensure_ascii=False)
+        os.chmod(a.save, 0o600)
+    return 0

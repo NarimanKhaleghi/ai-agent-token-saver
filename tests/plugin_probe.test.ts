@@ -1,0 +1,120 @@
+import { describe, expect, test, beforeAll } from "bun:test"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "ts-plugin-"))
+process.env.TOKENSAVER_DATA_DIR = dataDir
+fs.mkdirSync(path.join(dataDir, "runtime/profiles"), { recursive: true })
+const profile = JSON.parse(fs.readFileSync(path.join(import.meta.dir, "..", "profiles", "balanced.json"), "utf8"))
+profile.plugin.observe_only = false
+fs.writeFileSync(path.join(dataDir, "runtime/profiles/balanced.json"), JSON.stringify(profile))
+
+const mod = await import("../plugin/index.ts")
+const hooks: Record<string, Function> = {}
+const fakeCtx: any = {
+  app: { version: "2.7.0" },
+  options: { profile: "balanced" },
+  session: { hook: (name: string, cb: Function) => { hooks["session:" + name] = cb } },
+  tool: { hook: (name: string, cb: Function) => { hooks["tool:" + name] = cb } },
+}
+await (mod.default as any).setup(fakeCtx)
+
+function contextEvent(model = { providerID: "opencode-go", id: "kimi-k3.2-flash" }, messages: any[] = []) {
+  return {
+    sessionID: "ses_test", agent: "build", kind: "primary", model,
+    system: [{ type: "text", text: "hello system", metadata: { experimental: { instructions: [{ key: "core/date", text: "abc" }, { key: "agents", text: "defg" }] } } }],
+    messages, tools: { shell: { description: "x", input: {} }, read: { description: "y", input: {} } }, options: {},
+  }
+}
+
+describe("plugin", () => {
+  test("metrics recorded, observe no mutation", () => {
+    const ev = contextEvent(undefined, [{ role: "user", content: [{ type: "text", text: "hi" }] }])
+    hooks["session:context"](ev)
+    const lines = fs.readFileSync(path.join(dataDir, "metrics/requests.jsonl"), "utf8").trim().split("\n")
+    const rec = JSON.parse(lines[lines.length - 1])
+    expect(rec.system_chars).toBe(12)
+    expect(rec.system_by_key.agents).toBe(4)
+    expect(rec.tool_count).toBe(2)
+    expect(rec.model).toBe("opencode-go/kimi-k3.2-flash")
+  })
+
+  test("L1 shapes large shell output for paid model", () => {
+    const ev = contextEvent()
+    hooks["session:context"](ev)
+    const bigLines = []
+    for (let i = 0; i < 400; i++) bigLines.push(`line ${i} ` + "x".repeat(80))
+    bigLines[200] = "ERROR: assertion failed at src/foo.ts:42 expected 5 received 7"
+    const content = bigLines.join("\n")
+    const tev: any = {
+      tool: "shell", status: "completed", sessionID: "ses_test", agent: "build", codemode: false, id: "call_1", input: { command: "pytest" },
+      result: { content, metadata: {} },
+    }
+    hooks["tool:execute.after"](tev)
+    expect(tev.result.content).toContain("[tokensaver] shell output compacted")
+    expect(tev.result.content).toContain("ERROR: assertion failed at src/foo.ts:42")
+    expect(tev.result.content.length).toBeLessThan(content.length)
+    expect(tev.result.metadata).toEqual({})
+    const m = tev.result.content.match(/Full output saved locally: (\S+)/)
+    expect(m).toBeTruthy()
+    expect(fs.readFileSync(m![1], "utf8")).toBe(content)
+  })
+
+  test("L1 bypasses free models", () => {
+    const ev = contextEvent({ providerID: "free-oc", id: "deepseek-v4.1-flash-free" })
+    hooks["session:context"](ev)
+    const content = Array.from({ length: 400 }, (_, i) => `line ${i} ` + "y".repeat(80)).join("\n")
+    const tev: any = { tool: "shell", status: "completed", sessionID: "ses_test", result: { content, metadata: {} } }
+    hooks["tool:execute.after"](tev)
+    expect(tev.result.content).toBe(content)
+  })
+
+  test("L1 skips secrets and code", () => {
+    const ev = contextEvent()
+    hooks["session:context"](ev)
+    const fakeKey = "sk-" + "a".repeat(24)
+    const secret = Array.from({ length: 400 }, (_, i) => `line ${i} ` + (i === 5 ? fakeKey : "z".repeat(80))).join("\n")
+    const t1: any = { tool: "shell", status: "completed", sessionID: "ses_test", result: { content: secret, metadata: {} } }
+    hooks["tool:execute.after"](t1)
+    expect(t1.result.content).toBe(secret)
+    const diff = "diff --git a/x b/x\n" + Array.from({ length: 400 }, (_, i) => `+ line ${i} ` + "q".repeat(80)).join("\n")
+    const t2: any = { tool: "shell", status: "completed", sessionID: "ses_test", result: { content: diff, metadata: {} } }
+    hooks["tool:execute.after"](t2)
+    expect(t2.result.content).toBe(diff)
+  })
+
+  test("L2 history CCR replaces old large tool results deterministically and keeps recent", () => {
+    const bigOld = Array.from({ length: 300 }, (_, i) => `old output ${i} ` + "a".repeat(80)).join("\n")
+    const bigRecent = Array.from({ length: 300 }, (_, i) => `recent output ${i} ` + "b".repeat(80)).join("\n")
+    const mkTool = (val: string, id: string) => ({ role: "tool", content: [{ type: "tool-result", id, name: "shell", result: { type: "text", value: val } }] })
+    const messages: any[] = [
+      { role: "user", content: [{ type: "text", text: "turn1" }] },
+      { role: "assistant", content: [{ type: "reasoning", text: "keep me", encrypted: "enc" }, { type: "tool-call", id: "c1", name: "shell", input: { command: "x" } }] },
+      mkTool(bigOld, "c1"),
+      { role: "user", content: [{ type: "text", text: "turn2" }] },
+      mkTool(bigRecent, "c2"),
+      { role: "user", content: [{ type: "text", text: "turn3" }] },
+    ]
+    const ev1 = contextEvent(undefined, messages)
+    hooks["session:context"](ev1)
+    const out1 = ev1.messages as any[]
+    // protect_recent_turns=2 -> protects from turn2 onward; old tool result (index 2) replaced
+    expect(out1[2].content[0].result.value).toContain("[tokensaver: earlier tool result replaced")
+    expect(out1[4].content[0].result.value).toBe(bigRecent)
+    // reasoning and tool-call untouched
+    expect(out1[1].content[0]).toEqual(messages[1].content[0])
+    expect(out1[1].content[1]).toEqual(messages[1].content[1])
+    // deterministic across calls
+    const ev2 = contextEvent(undefined, messages)
+    hooks["session:context"](ev2)
+    expect((ev2.messages as any[])[2].content[0].result.value).toBe(out1[2].content[0].result.value)
+    // original retrievable
+    const p = out1[2].content[0].result.value.match(/full: (\S+)/)![1]
+    expect(fs.readFileSync(p, "utf8")).toBe(bigOld)
+    // free model: untouched
+    const evFree = contextEvent({ providerID: "opencode", id: "deepseek-v4.1-flash-free" }, messages)
+    hooks["session:context"](evFree)
+    expect((evFree.messages as any[])[2].content[0].result.value).toBe(bigOld)
+  })
+})

@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "name": "lab",
+  "description": "Experimental only. Aggressive thresholds for benchmarking; never promote without paired quality gates and exact-retrieval canaries.",
+  "plugin": {
+    "enabled": true,
+    "observe_only": false,
+    "tool_result_shaping": {
+      "enabled": true,
+      "min_bytes": 8000,
+      "min_lines": 100,
+      "head_lines": 20,
+      "tail_lines": 30,
+      "max_error_lines": 60,
+      "max_summary_bytes": 8000,
+      "free_models_bypass": true,
+      "store_retention_hours": 24
+    },
+    "history_ccr": {
+      "enabled": true,
+      "protect_recent_turns": 1,
+      "min_bytes": 2000,
+      "max_summary_bytes": 600,
+      "store_retention_hours": 24
+    }
+  },
+  "config": {
+    "update": "notify",
+    "compaction": {
+      "keep_tokens": 16000,
+      "buffer": "25%"
+    },
+    "tool_output": {
+      "max_lines": 800,
+      "max_bytes": 24576
+    },
+    "model": null
+  },
+  "free_pool": {
+    "enabled": true,
+    "auto_update": true,
+    "allow_training": "public-only",
+    "allow_limited_regions": false
+  }
+}

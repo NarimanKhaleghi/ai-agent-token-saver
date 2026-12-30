@@ -1,0 +1,13 @@
+{
+  "name": "opencode-tokensaver-plugin",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.7.0"
+  }
+}

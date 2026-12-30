@@ -1,0 +1,36 @@
+{
+  "base_profile": "balanced",
+  "description": "Example private local profile (store outside the repo at ~/.config/opencode-tokensaver/local-profile.json, mode 0600)",
+  "default_model": "your-provider/your-default-model#variant",
+  "quality_model": "your-provider/your-strong-model",
+  "config": {
+    "update": "notify",
+    "model": "your-provider/your-default-model#variant"
+  },
+  "free_pool": {
+    "enabled": true,
+    "auto_update": true,
+    "allow_training": "off",
+    "allow_limited_regions": false
+  },
+  "agents": {
+    "tokensaver-light": {
+      "description": "Free-tier helper for bounded light/public tasks only: summarize public pages/text, extract fields, classify short logs or metadata. Never private code, secrets, or multi-file edits; escalate once if unsure.",
+      "mode": "subagent",
+      "model": "your-provider/your-qualified-free-model#low",
+      "steps": 8,
+      "permissions": [
+        {"action": "read", "resource": "*", "effect": "deny"},
+        {"action": "glob", "resource": "*", "effect": "deny"},
+        {"action": "grep", "resource": "*", "effect": "deny"},
+        {"action": "edit", "resource": "*", "effect": "deny"},
+        {"action": "shell", "resource": "*", "effect": "deny"},
+        {"action": "subagent", "resource": "*", "effect": "deny"},
+        {"action": "question", "resource": "*", "effect": "deny"},
+        {"action": "webfetch", "resource": "*", "effect": "allow"},
+        {"action": "websearch", "resource": "*", "effect": "allow"},
+        {"action": "skill", "resource": "*", "effect": "allow"}
+      ]
+    }
+  }
+}

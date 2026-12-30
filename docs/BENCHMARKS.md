@@ -1,0 +1,45 @@
+# Public benchmark notes (synthetic, reproducible)
+
+These numbers come from the synthetic `log_canary` task built into `tokensaver bench`; they contain no
+private code, paths or prompts from real repositories. Run them yourself with `python3 -m tokensaver bench`.
+
+## Setup
+
+- `log_canary`: 6,000-line synthetic log (~650 KB) with two exact canary values: one mid-file (line 3210),
+  one at the end (line 6000). The agent must run a full-dump shell command (no pre-filtering) and answer with
+  both exact values; the grader requires the exact strings.
+- Isolated temporary HOME (`opencode --standalone`, fresh config copy, no MCP servers, temp DB copy removed
+  after the run). Profiles: `observe` (pass-through plugin) vs `balanced` (L1 shaping enabled).
+- Token counts are from OpenCode's JSON event stream (`step_finish.tokens`), summed over all steps:
+  `input` = uncached input, `cache_read` = cached input; both are reported separately because providers price
+  them differently. Monetary `cost` is 0 under subscription plans, so raw tokens and provider usage counters are
+  the meaningful comparison.
+
+## Result — OpenCode 2.7.0, `opencode-go/deepseek-v4.1-flash#low`, 30 Dec 2026
+
+| Profile | Exact pass | Steps | Uncached input | Cache read | Output | Reasoning | Total input (uncached+cache) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `observe` | yes | 3 | 23,291 | 34,304 | 189 | 54 | **57,595** |
+| `balanced` | yes | 3 | 12,539 | 15,616 | 200 | 35 | **28,155** |
+
+- Total input tokens: **-51.1%** (`balanced` vs `observe`), with identical correctness and step count.
+- Plug-in recorded `msg_chars` after the tool step: **54,163 -> 14,492 chars** (~73% smaller message payload).
+- Original full output remained byte-exact in the retrieval store; the exact answer was produced in both
+  profiles.
+- Earlier run with the pre-fix plugin (OpenCode's `result.content` shape was `{type:"text"}` array, not a
+  string) showed **no** shaping (msg_chars 44,340 vs 44,161) — this is why the plugin now reads both V2 result
+  shapes and prefers `result.output.fullOutputPath` for the complete original. Do not regress this.
+
+## Correctness / privacy checks in this repo
+
+- Unit tests cover: JSONC comment/format preservation, round-trip uninstall byte stability, user-modified key
+  preservation, repair re-add, plugin shaping, free-model bypass, secret/code/diff skip, deterministic L2
+  replacement, reasoning/tool-call/cache untouched, original retrieval.
+- The L1 summary always keeps exit code / full-line count / byte count / sha256 / path; error/assertion lines
+  retain original line numbers.
+
+## Not yet claimed
+
+- No universal quality claim across all models or tasks; results are for this synthetic task and version.
+- Real-repository multi-file tasks and long-session compaction tests are listed as next steps in the plan and
+  should be run in isolated worktrees before promoting thresholds for a specific workflow.

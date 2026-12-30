@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "name": "conservative",
+  "description": "Low-risk optimization. Shapes only very large new shell/execute outputs for paid models with exact local retrieval; bypasses free models; protects recent turns and all code/diff/JSON/schema/secrets.",
+  "plugin": {
+    "enabled": true,
+    "observe_only": false,
+    "tool_result_shaping": {
+      "enabled": true,
+      "min_bytes": 20000,
+      "min_lines": 250,
+      "head_lines": 40,
+      "tail_lines": 60,
+      "max_error_lines": 80,
+      "max_summary_bytes": 16000,
+      "free_models_bypass": true,
+      "store_retention_hours": 72
+    },
+    "history_ccr": {
+      "enabled": false,
+      "protect_recent_turns": 2,
+      "min_bytes": 6000,
+      "max_summary_bytes": 1200,
+      "store_retention_hours": 72
+    }
+  },
+  "config": {
+    "update": "notify",
+    "compaction": {
+      "keep_tokens": 24000
+    },
+    "tool_output": null,
+    "model": null
+  },
+  "free_pool": {
+    "enabled": false,
+    "auto_update": false,
+    "allow_training": "off",
+    "allow_limited_regions": false
+  }
+}

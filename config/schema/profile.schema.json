@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opencode.ai/tokensaver/profile.schema.json",
+  "title": "OpenCode Tokensaver profile",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "name",
+    "description",
+    "plugin",
+    "config",
+    "free_pool"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-_]{0,40}$"
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 600
+    },
+    "plugin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "observe_only",
+        "tool_result_shaping",
+        "history_ccr"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "observe_only": {
+          "type": "boolean"
+        },
+        "tool_result_shaping": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "min_bytes": {
+              "type": "integer",
+              "minimum": 512
+            },
+            "min_lines": {
+              "type": "integer",
+              "minimum": 10
+            },
+            "head_lines": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "tail_lines": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_error_lines": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_summary_bytes": {
+              "type": "integer",
+              "minimum": 512
+            },
+            "free_models_bypass": {
+              "type": "boolean"
+            },
+            "store_retention_hours": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "history_ccr": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "protect_recent_turns": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_bytes": {
+              "type": "integer",
+              "minimum": 256
+            },
+            "max_summary_bytes": {
+              "type": "integer",
+              "minimum": 128
+            },
+            "store_retention_hours": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      }
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "update"
+      ],
+      "properties": {
+        "update": {
+          "enum": [
+            "notify",
+            "disable",
+            null
+          ]
+        },
+        "compaction": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "keep_tokens": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "buffer": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "tool_output": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "max_lines": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "max_bytes": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "free_pool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "auto_update",
+        "allow_training",
+        "allow_limited_regions"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "auto_update": {
+          "type": "boolean"
+        },
+        "allow_training": {
+          "enum": [
+            "off",
+            "public-only",
+            "all"
+          ]
+        },
+        "allow_limited_regions": {
+          "type": "boolean"
+        }
+      }
+    },
+    "agents": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object"
+      }
+    }
+  }
+}

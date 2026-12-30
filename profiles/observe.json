@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "name": "observe",
+  "description": "Measure only. Registers a pass-through plugin that records local metrics; never modifies prompts, tool output, models, MCP servers, skills or AGENTS.md.",
+  "plugin": {
+    "enabled": true,
+    "observe_only": true,
+    "tool_result_shaping": {
+      "enabled": false,
+      "min_bytes": 16000,
+      "min_lines": 200,
+      "head_lines": 40,
+      "tail_lines": 60,
+      "max_error_lines": 80,
+      "max_summary_bytes": 16000,
+      "free_models_bypass": true,
+      "store_retention_hours": 72
+    },
+    "history_ccr": {
+      "enabled": false,
+      "protect_recent_turns": 2,
+      "min_bytes": 4000,
+      "max_summary_bytes": 1200,
+      "store_retention_hours": 72
+    }
+  },
+  "config": {
+    "update": "notify",
+    "compaction": null,
+    "tool_output": null,
+    "model": null
+  },
+  "free_pool": {
+    "enabled": false,
+    "auto_update": false,
+    "allow_training": "off",
+    "allow_limited_regions": false
+  }
+}

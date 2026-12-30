@@ -1,0 +1,42 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - name: Python unit tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Privacy scan
+        run: python3 scripts/check_privacy.py .
+      - name: Profile validation
+        run: |
+          for p in observe conservative balanced lab; do python3 -m tokensaver validate "$p"; done
+      - name: Plugin tests (types for type-check only; runtime resolves @opencode/plugin from OpenCode)
+        run: |
+          cd plugin
+          npm install --no-audit --no-fund --omit=optional @opencode/plugin@2.7.0
+          bun test ../tests/plugin_probe.test.ts
+      - name: Dry-run install on a disposable HOME
+        run: |
+          export HOME="$RUNNER_TEMP/iso-home"
+          mkdir -p "$HOME/.config/opencode" "$HOME/.local/share" "$HOME/.cache" "$HOME/.local/state"
+          printf '{\n  // user comment\n  "model": "x/y"\n}\n' > "$HOME/.config/opencode/opencode.json"
+          python3 install.py --profile conservative | head -n 10
+          test -z "$(grep -R 'tokensaver' "$HOME/.config/opencode/opencode.json")" && echo "dry-run touched nothing"
+          python3 install.py --profile observe --yes
+          python3 -m tokensaver status
+          python3 uninstall.py --yes

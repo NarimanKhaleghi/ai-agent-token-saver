@@ -1,0 +1,32 @@
+# Security policy
+
+## Secrets
+
+- tokensaver never prints, logs or persists provider credentials. `quota.py` reads the active OpenCode
+  credential directly from the local SQLite database into memory for one HTTPS request; error strings contain
+  only exception type names.
+- Installer/CLI never copy `auth.json`, `service.json` or `service.json.bak` contents anywhere public. Backups
+  are owner-only directories (0700) with files 0600/0700 and are excluded from git.
+- Compaction is skipped whenever secret-like patterns are detected, and the content is not copied into the
+  local retrieval store.
+
+## Reporting a vulnerability
+
+Open an issue with a minimal synthetic reproduction (no real keys/tokens). For sensitive reports, use GitHub's
+private vulnerability reporting on the repository.
+
+## Privacy defaults for public users
+
+- Default profile `observe`: no modification of prompts, tool output, model, MCP, skills or `AGENTS.md`.
+- `allow_training = "off"` by default. Models whose metadata says prompts/completions may be used for training
+  are excluded; models with unknown data-use terms are restricted to `public-only` use at most.
+- `limited_regions` models are excluded and region restrictions are never bypassed (no VPN/proxy/header tricks).
+- No automatic privacy/training setting changes and no enabling of `Use balance`.
+- Report data and local profiles stay under the user's XDG data/config directories (700/600) and are never
+  pushed to GitHub.
+
+## Coordinator/administrator notes
+
+Keep OmniRoute or any local gateway bound to `127.0.0.1`, require an API key/dashboard auth even locally, pin
+tested releases, and never commit provider keys into JSON files, screenshots, logs or reports. Check log
+retention and redaction before routing traffic through a gateway.

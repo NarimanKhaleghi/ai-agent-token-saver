@@ -1,0 +1,29 @@
+# local/private data — never commit
+local/
+local-profile.json
+*.local.json
+.env
+.env.*
+auth.json
+service.json
+*.sqlite
+*.db
+*.db-wal
+*.db-shm
+
+# runtime / build artifacts
+__pycache__/
+*.pyc
+.pytest_cache/
+plugin/node_modules
+node_modules
+dist/
+build/
+*.egg-info/
+
+# generated reports & benchmark runs (keep templates/schemas only)
+experiments/runs/
+reports/
+*.log
+*.tmp
+.DS_Store
