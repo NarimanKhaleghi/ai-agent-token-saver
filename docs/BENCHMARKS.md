@@ -60,3 +60,19 @@ All three left tests unmodified and reached 49 pass / 0 fail. `hy4-flash#high` n
 tokens, so it is not preferred for multi-step coding despite its low per-token price. `deepseek-v4.1-flash`
 matched the quality reference on this task with much lower allowance-per-token than `kimi-k3.2-flash`; keep
 `kimi-k3.2-flash` as the quality-first override for risky tasks.
+
+## Attribution: observe vs L1-only vs balanced (log_canary, 31 Dec 2026)
+
+Same task/model (`opencode-go/deepseek-v4.1-flash#low`, isolated HOME, OpenCode 2.7.0):
+
+| Profile | Exact pass | Steps | Uncached input | Cache read | Total input | Answer | msg chars after tool step |
+|---|---:|---:|---:|---:|---:|---|---:|
+| `observe` | yes | 3 | 23,543 | 34,304 | 57,847 | exact | 54,435 |
+| `l1-only` | yes | 3 | 12,433 | 15,872 | 28,305 | exact | 14,634 |
+| `balanced` | yes | 3 | 8,624 | 19,712 | 28,336 | exact | 14,628 |
+
+Attribution: essentially the entire **-51.1%** saving came from **L1 new-output shaping** (L1-only = 28,305 vs
+observe 57,847). `balanced` matched it on this single-turn task; L2 history CCR is not exercised until older
+large results are re-sent in later turns (deterministic pointer behavior covered by unit tests).
+Note: two initial `observe`/`l1-only` attempts hit a transient `provider.no-route`/model-unavailable catalog
+fetch error in the isolated server and were rerun successfully; both were excluded from the table.
