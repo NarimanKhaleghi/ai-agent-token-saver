@@ -122,6 +122,27 @@ class ProfileStrictnessTest(unittest.TestCase):
                 profiles.validate_profile(q)
 
 
+class PricingTest(unittest.TestCase):
+    def test_cost_estimate_and_free_model(self):
+        from tokensaver import pricing
+        with mock.patch.object(pricing, "catalog", return_value={}):
+            d = pricing.estimate("opencode-go/deepseek-v4.1-flash#low",
+                                 {"input": 1_000_000, "cache_read": 1_000_000, "output": 1_000_000, "reasoning": 0})
+            self.assertAlmostEqual(d["usd"], 0.15 + 0.003 + 0.60, places=5)
+            self.assertAlmostEqual(d["usd_worst_multiplier"], d["usd"] * 2.0, places=5)
+            free = pricing.estimate("opencode/deepseek-v4.1-flash-free#low", {"input": 1000, "output": 1000})
+            self.assertEqual(free["usd"], 0.0)
+        # live catalog shape
+        cat = {"deepseek-v4.1-flash": {"cost": {"text": {"input": {"price": 0.2, "cache": {"read": 0.01}},
+                                                            "output": {"price": 1.0}},
+                                                  "multipliers": [{"factor": 3}]}}}
+        with mock.patch.object(pricing, "catalog", return_value=cat):
+            d = pricing.estimate("opencode-go/deepseek-v4.1-flash#high", {"input": 1_000_000, "cache_read": 1_000_000,
+                                                                          "output": 0, "reasoning": 0})
+            self.assertAlmostEqual(d["usd"], 0.21, places=5)
+            self.assertAlmostEqual(d["max_multiplier"] if "max_multiplier" in d else d["multiplier_max"], 3.0)
+
+
 class RealRepoManifestTest(unittest.TestCase):
     def test_manifest_has_15_tasks_three_repos(self):
         p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "benchmarks", "real_repos.json")

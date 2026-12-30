@@ -7,7 +7,7 @@ import os
 import subprocess
 from typing import Any
 
-from . import config, jsonc, installer, managed, profiles
+from . import admission, config, jsonc, installer, managed, profiles
 
 
 def _check(checks: list[dict], name: str, ok: bool, detail: Any = None, critical: bool = True) -> None:
@@ -118,6 +118,24 @@ def run() -> dict:
             _check(checks, "guard_timer", r.stdout.strip() == "active", r.stdout.strip(), critical=False)
     except Exception:
         pass
+
+    # Capability admission gate presence / policy allowlist check (optional but enforced if initialized)
+    reg = admission.load_registry()
+    if reg.get("capabilities") or (data and "policies" in data):
+        try:
+            pol = admission.policy_list(reg)
+            modes = {(x.get("action"), x.get("resource"), x.get("effect")) for x in pol}
+            has_deny = all((a, "*", "deny") in modes for a in ("mcp.use", "skill.use", "plugin.use"))
+            _check(checks, "admission_policies", has_deny,
+                   {"registry_capabilities": len(reg.get("capabilities", {})),
+                    "status": {e.get("status"): sum(1 for x in reg.get("capabilities", {}).values() if x.get("status") == e.get("status")) for e in reg.get("capabilities", {}).values()}},
+                   critical=False)
+            if data is not None:
+                present = [x for x in (data.get("policies") or []) if isinstance(x, dict)]
+                synced = any(x.get("action") == "skill.use" and x.get("resource") == "*" and x.get("effect") == "deny" for x in present)
+                _check(checks, "admission_policy_synced", synced, {"policy_count": len(present)}, critical=False)
+        except Exception as e:
+            _check(checks, "admission_policies", False, str(e), critical=False)
 
     critical_ok = all(c["ok"] for c in checks if c["critical"])
     return {"ok": critical_ok, "generated_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),

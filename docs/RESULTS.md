@@ -6,14 +6,31 @@ circuit breaker (default +35 percentage points, hard 90% rolling / 85% weekly).
 
 ## Automated checks
 
-- `python3 -m unittest discover -s tests`: 37 tests pass (JSONC, managed install/uninstall/repair, profiles,
+- `python3 -m unittest discover -s tests`: 44 tests pass (JSONC, managed install/uninstall/repair, profiles,
   free-pool privacy/region/selection, guard safety, pre-existing ownership, fail-closed breaker, privacy scan,
-  15-task real-repo manifest invariants).
-- `cd plugin && bun test ../tests/plugin_probe.test.ts`: 7 tests pass (metrics, L1 shaping, free bypass,
-  secret/code/YAML/HTML skip, public-helper secret redaction, deterministic L2 + exact retrieval).
+  15-task real-repo manifest invariants, admission gate/quarantine/policies/review cache, pricing estimates,
+  lazy capabilities skill index + ephemeral stdio MCP client).
+- `cd plugin && bun test ../tests/plugin_probe.test.ts`: 8 tests pass (metrics, L1 shaping for
+  shell/execute/read/webfetch, free bypass, secret/code/YAML/HTML/line-numbered-code protection,
+  fail-closed public-helper privacy gate including tool-result pass-through, deterministic L2 + exact retrieval).
 - `python3 scripts/check_privacy.py .`: clean.
 - All six built-in profiles + local profile validate; rolled install → delete runtime/config → `repair` →
   `uninstall` round-trip preserves user keys, comments and JSONC object equality on a disposable HOME.
+
+## Live configuration verification (31 Dec 2026 hardening pass)
+
+- Default new session model verified in isolation as `opencode-go/deepseek-v4.1-flash` **variant `low`** by
+  overriding the built-in `build` agent model (the V2 root `model` field drops `#variant`). A fresh session using
+  `--agent quality` resolved to `opencode-go/kimi-k3.2-flash`. Existing sessions keep their stored model by design.
+- Admission Gate: `admission sync-policies --yes` wrote 15 allowlist statements (`mcp.use`/`skill.use`/`plugin.use`
+  deny-all + baseline/approved allows); isolated OpenCode smoke with the same allowlist loaded the tokensaver
+  plugin and passed; `doctor` reports `admission_policies` and `admission_policy_synced` as OK.
+- Helper `tokensaver-light` measured in isolation: `system_chars=6481` (core/skill 1254, core/codemode 3303),
+  only 3 tool schemas (2074 chars), free-model bypass active; privacy gate passed public prose+URL and blocked
+  private path/secret cases. The local `web-search` skill now documents a webfetch-only SearXNG JSON fallback
+  for shell-denied helpers.
+- Local profile retention raised to 168h and L1 extended to non-code `read`/`webfetch` outputs; code (including
+  line-numbered code) remains protected by tests.
 
 ## Privacy gate checks
 

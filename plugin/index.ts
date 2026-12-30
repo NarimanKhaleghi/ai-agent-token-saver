@@ -109,9 +109,12 @@ function looksProtected(content: string): boolean {
   for (const l of sample) {
     if (!l.trim()) continue
     nonEmpty++
-    if (CODE_RE.test(l)) code++
-    if (/^\s*[A-Za-z_][\w.-]*\s*:\s+[^,\[\]{}]+$/.test(l)) yamlLike++
-    if (/^\s*[-A-Za-z_][\w-]*\s*:\s*[^;{}]+;\s*$/.test(l)) cssLike++
+    // `read` results often prefix lines with numbers (e.g. "42: code"); strip
+    // that prefix before code/YAML/CSS heuristics so source is still protected.
+    const clean = l.replace(/^\s*\d+\s*[:|\t]\s?/, "")
+    if (CODE_RE.test(clean)) code++
+    if (/^\s*[A-Za-z_][\w.-]*\s*:\s+[^,\[\]{}]+$/.test(clean)) yamlLike++
+    if (/^\s*[-A-Za-z_][\w-]*\s*:\s*[^;{}]+;\s*$/.test(clean)) cssLike++
   }
   if (nonEmpty >= 10 && code / nonEmpty > 0.6) return true
   // Conservative structured-text protection: YAML/TOML/CSS are not log output.
@@ -422,7 +425,10 @@ export default Plugin.define({
         // opaque payloads, replace the whole request with a safe refusal so the
         // provider never receives that packet.  System text is sanitized too.
         if (String(event.agent ?? "").startsWith("tokensaver-")) {
-          const violation = publicPacketViolation(messages)
+          // Gate user-supplied packets; tool results from the helper's own allowed
+          // public tools (webfetch/websearch/skill) must not re-block subsequent steps.
+          const userMessages = messages.filter((m: AnyRecord) => m?.role === "user")
+          const violation = publicPacketViolation(userMessages)
           if (violation) {
             privacyBlocked = true
             privacyRedactions = 1
@@ -577,7 +583,7 @@ export default Plugin.define({
           } catch {}
         }
         if (event.status !== "completed") return
-        if (event.tool !== "shell" && event.tool !== "execute") return
+        if (!["shell", "execute", "read", "webfetch"].includes(String(event.tool))) return
         const ts = profile.plugin.tool_result_shaping
         if (profile.plugin.observe_only || !ts?.enabled) return
         refreshRegistry()

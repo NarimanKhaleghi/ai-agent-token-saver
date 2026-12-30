@@ -133,6 +133,33 @@ skips compaction (fail-safe).
   run it every 10 minutes (`maintenance/tokensaver-guard.*`). Opt-in templates for weekly free-model probes and
   read-only update checks live in `maintenance/` too (never auto-apply or install anything).
 
+## Output discipline and minimal changes
+
+The managed instructions include always-on (cache-stable) rules for concise answers without dropping required
+detail, minimal correct patches reusing existing/stdlib/native code, focused verification, and batching
+independent tools. Evidence and tradeoffs are documented in `docs/RESEARCH.md` and `docs/RESULTS.md`; existing
+QA benchmarks pass unchanged. Rules are instructions, not a guarantee: re-run your own paired A/B before
+claiming savings for your workload.
+
+## Capability Admission Gate and lazy activation
+
+- `python3 -m tokensaver admit skill <path>` quarantines, statically scans, measures description/body
+  footprint, optionally runs a cached strong-model review in an isolated HOME, and records a manifest.
+  `--yes` installs an approved-candidate skill with backup; long descriptions/missing references become
+  `pending` with optimization hints. MCP/plugin admissions are conservatively kept pending until sandbox
+  protocol/schema measurement.
+- `python3 -m tokensaver admission sync-policies --yes` writes an OpenCode `policies` allowlist
+  (`mcp.use`, `skill.use`, `plugin.use`: deny all, then allow baseline built-ins/installed items and approved
+  registry entries). Requires OpenCode >= 2.2.3; denied items are removed/not loaded even if configured.
+  `guard` keeps the generated allowlist in sync; `doctor` checks it. This is a workflow guardrail, not an OS
+  security boundary (a user with shell/config access can edit policies; use `/etc/opencode` managed config for
+  stronger enforcement). See `docs/ADMISSION_GATE.md`.
+- Progressive/lazy capabilities: `capabilities search "<need>"` / `show <name>` search installed + hub skills
+  compactly; `capabilities mcp-list|inspect|call --command "..."` runs an ephemeral stdio MCP session
+  (initialize → call → terminate) so tool schemas never sit in every request and no idle process remains.
+- `bench` and `diagnostics` now attach catalog-price cost estimates (including worst-case multiplier) next to
+  token/cache counts. `models` shows variant multipliers.
+
 ## Optional read-only panel
 
 `python3 -m tokensaver panel` serves a stdlib-only dashboard on `127.0.0.1:47800` with a random token stored
@@ -185,7 +212,7 @@ runs 15 read-only exact-answer tasks across the three repos in disposable copies
 ## Layout
 
 ```text
-tokensaver/            Python package (stdlib only): jsonc, managed, profiles, installer, backup, audit, freepool, bench, quota
+tokensaver/            Python package (stdlib only): jsonc, managed, profiles, installer, backup, audit, freepool, bench, quota, admission, capabilities, pricing, doctor, tune, upgrade
 plugin/                OpenCode V2 plugin (TypeScript): metrics, L1 shaping, L2 history CCR
 profiles/              observe, conservative, balanced, lab
 config/schema/         JSON Schema for profiles

@@ -9,7 +9,7 @@ import sqlite3
 from typing import Any
 
 from . import audit as audit_mod
-from . import config
+from . import config, pricing
 
 
 def _est_tokens(chars: int) -> int:
@@ -77,6 +77,21 @@ def run(days: int = 14) -> dict:
             tot_in = d["tokens_input"] + d["tokens_cache_read"]
             d["total_input"] = tot_in
             d["cache_hit_ratio"] = round(d["tokens_cache_read"] / tot_in, 4) if tot_in else None
+            try:
+                model_key = m
+                if m.startswith("{"):
+                    j = json.loads(m)
+                    model_key = f"{j.get('providerID','?')}/{j.get('id','?')}" + (f"#{j.get('variant')}" if j.get("variant") else "")
+                ce = pricing.estimate(model_key, {
+                    "input": d["tokens_input"], "cache_read": d["tokens_cache_read"],
+                    "cache_write": d["tokens_cache_write"], "output": d["tokens_output"],
+                    "reasoning": d["tokens_reasoning"],
+                })
+                if ce:
+                    d["est_cost_usd"] = ce["usd"]
+                    d["est_cost_usd_worst_multiplier"] = ce["usd_worst_multiplier"]
+            except Exception:
+                pass
         out["sessions"]["by_model"] = dict(sorted(by_model.items(), key=lambda kv: -(kv[1]["tokens_input"] + kv[1]["tokens_cache_read"])))
 
         # compactions in window
@@ -141,10 +156,10 @@ def run(days: int = 14) -> dict:
 def to_markdown(d: dict) -> str:
     lines = [f"# Bottleneck diagnostics (window: last {d.get('window_days')} days)", ""]
     lines.append("## Token usage by model (server-recorded session totals)")
-    lines.append("| model | sessions | uncached input | cache read | cache write | output | reasoning | cache hit | cost |")
-    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+    lines.append("| model | sessions | uncached input | cache read | cache write | output | reasoning | cache hit | cost | est. USD |")
+    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for m, v in (d.get("sessions", {}).get("by_model") or {}).items():
-        lines.append(f"| {m} | {v['sessions']} | {v['tokens_input']:,} | {v['tokens_cache_read']:,} | {v['tokens_cache_write']:,} | {v['tokens_output']:,} | {v['tokens_reasoning']:,} | {v.get('cache_hit_ratio')} | {v['cost']:.4f} |")
+        lines.append(f"| {m} | {v['sessions']} | {v['tokens_input']:,} | {v['tokens_cache_read']:,} | {v['tokens_cache_write']:,} | {v['tokens_output']:,} | {v['tokens_reasoning']:,} | {v.get('cache_hit_ratio')} | {v['cost']:.4f} | {v.get('est_cost_usd', '')} |")
     lines.append("")
     comp = d.get("compactions") or {}
     lines.append(f"Compactions in window: **{comp.get('total', 0)}** (top sessions: {list((comp.get('sessions') or {}).items())[:5]})")

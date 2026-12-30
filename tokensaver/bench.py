@@ -15,7 +15,7 @@ import tempfile
 import time
 from typing import Any
 
-from . import config, jsonc, quota
+from . import config, jsonc, pricing, quota
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_FREE_MODELS = ["opencode/deepseek-v4.1-flash-free#low"]
@@ -510,6 +510,10 @@ def main_from_args(a) -> int:
                                      max_rolling_increase=getattr(a, "max_rolling_increase", 35.0) or 35.0)
     else:
         raise SystemExit(f"unknown task: {a.task}")
+    try:
+        pricing.summarize_result(result)
+    except Exception:
+        pass
     if getattr(a, "json", False):
         print(json.dumps(result, indent=2, ensure_ascii=False))
     elif result["task"] == "real_repo_suite":
@@ -533,9 +537,10 @@ def main_from_args(a) -> int:
         for r in result["results"]:
             tr = r["tokens"]
             total_in = tr["input"] + tr["cache_read"]
+            ce = r.get("cost_estimate") or {}
             print(f"  model={r['model']} profile={r['profile']:10} pass={r['score']['pass']} steps={r['steps']} "
                   f"in={tr['input']:,} cache_read={tr['cache_read']:,} out={tr['output']:,} reason={tr['reasoning']:,} "
-                  f"total_in={total_in:,} elapsed={r['elapsed_s']}s rc={r['returncode']}")
+                  f"total_in={total_in:,} cost_usd={ce.get('usd')} elapsed={r['elapsed_s']}s rc={r['returncode']}")
     if getattr(a, "save", None):
         os.makedirs(os.path.dirname(a.save), mode=0o700, exist_ok=True)
         with open(a.save, "w") as f:

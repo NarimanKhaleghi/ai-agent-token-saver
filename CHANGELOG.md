@@ -1,6 +1,26 @@
 # Changelog
 
-## Unreleased (2026-12-31 hardening pass)
+## Unreleased (2026-12-31 second hardening pass)
+
+- Default model variant fixed: `agents.build.model = opencode-go/deepseek-v4.1-flash#low` while root model is
+  variant-free; verified new sessions use `variant=low`. `quality` new sessions use `kimi-k3.2-flash`; CLI
+  `quality`/`default-model` now switch/restore both root and build-agent model with backup.
+- Output discipline + minimal-code/planning rules added to the always-on instructions (quality-preserving,
+  concise, no hidden failures).
+- L1 extended safely to non-code `read`/`webfetch` outputs; line-numbered code is protected; retention in the
+  local profile raised to 168h. Pricing estimates (live catalog + multipliers, reasoning priced as output)
+  added to bench and diagnostics.
+- Capability Admission Gate: `admit` quarantine/static scan/footprint/optional cached strong-model review,
+  skill installation with backup, pending MCP/plugin state, registry/manifests, `admission sync-policies`
+  OpenCode allowlist (`mcp.use`/`skill.use`/`plugin.use`, >=2.2.3), guard policy re-sync, doctor checks;
+  baseline skills/plugins grandfathered once. Live config has 15 policy statements and `doctor` is green.
+- Lazy capabilities: `capabilities search/show` over installed+hub skills; ephemeral stdio MCP client
+  (`mcp-list|inspect|call`) with no persistent schema/process; approved MCP catalog.
+- Helper privacy gate now only blocks user-supplied packets (allows its own public tool results), preventing
+  self-blocking on webfetch; local `web-search` skill documents webfetch-only SearXNG fallback for helpers.
+- Docs: `docs/ADMISSION_GATE.md`, README updates, dynamic-activation research notes. Tests: 44 Python + 8 Bun.
+
+## 2026-12-31 hardening pass
 
 - Plugin: atomic hash-verified original storage; fail-open skip if storage cannot be verified; retention
   cleanup (`store_retention_hours`); expanded code/diff/JSON/YAML/CSS/HTML/XML protection and secret patterns;

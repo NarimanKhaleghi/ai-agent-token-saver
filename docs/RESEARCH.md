@@ -74,6 +74,24 @@ maintainers do not have to rediscover it. Re-verify before acting: model catalog
 - **Local inference**: not practical on 15 GB RAM shared with desktop load; deterministic/native compaction is
   the first lever.
 
+## Dynamic / lazy capability activation (31 Dec 2026)
+
+- **MCP tool search / lazy loading:** Claude Code and Kiro keep unused MCP definitions out of requests and
+  load needed tools on demand; Cloudflare Code Mode collapses thousands of API endpoints into two tools
+  (~1,000 tokens); RAG-MCP (arXiv 2505.03275) retrieves a relevant tool subset instead of sending all tools.
+  Adopted design: keep top-level OpenCode tool schemas static (cache-safe), discover on demand through
+  `tokensaver capabilities ...`. Note: mutating tool schemas every turn would invalidate provider prompt caches.
+- **Progressive skills:** OpenCode skills already load SKILL.md on demand and support
+  `metadata.opencode/autoinvoke: false` to hide a skill from the advertised list. We keep the 7 core +
+  `tokensaver` skills advertised (442 chars) and expose the 452-skill hub via `capabilities search` instead of
+  installing it globally.
+- **Ephemeral stdio MCP client:** `capabilities mcp-list|inspect|call --command ...` initializes, lists/calls,
+  then terminates the server; no idle process and no permanent schema footprint. Approved MCPs are tracked by
+  the Admission Gate; schema sandbox measurement for MCP/plugin admission is the next enhancement.
+- **Code retrieval candidates (not installed):** Serena (LSP symbol tools, MCP) and jCodeMunch (vendor claims
+  96.3% fewer tokens/lookup) need paired A/B including fixed schema/tool-schema overhead; RepoMix packs whole
+  repos (not per-query); plain `rg`/ranged `read` + new L1 coverage for read/webfetch stays default.
+
 ## Additional isolated checks (31 Dec 2026 second pass)
 
 - **Headroom 0.46.0** (`headroom-ai` in a disposable venv): `headroom.compress()` with

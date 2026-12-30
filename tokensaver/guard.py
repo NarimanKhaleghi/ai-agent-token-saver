@@ -204,6 +204,22 @@ def guard(enforce: bool = False, home: str | None = None) -> dict:
             except jsonc.JSONCError:
                 pass
 
+        # Capability Admission Gate allowlist: if policies were enabled (or the
+        # registry has capabilities), keep the generated allowlist in sync.
+        try:
+            from . import admission
+            reg = admission.load_registry()
+            dpol = jsonc.loads(text)
+            gate_enabled = bool(reg.get("capabilities")) or "policies" in dpol
+            if gate_enabled:
+                desired = admission.policy_list(reg)
+                if dpol.get("policies") != desired:
+                    text = jsonc.set_object_key(text, ["policies"], desired)
+                    changed = True
+                    file_report.append({"type": "admission-policy-sync", "path": cfg_file, "policies": len(desired)})
+        except Exception:
+            pass
+
         if changed:
             jsonc.loads(text)
             if enforce:

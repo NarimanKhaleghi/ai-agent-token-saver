@@ -107,6 +107,16 @@ describe("plugin", () => {
     p.agent = "tokensaver-light"
     hooks["session:context"](p)
     expect(JSON.stringify(p.messages)).toContain("privacy gate")
+
+    const withToolResult: any = contextEvent(undefined, [
+      { role: "user", content: [{ type: "text", text: "Summarize https://example.com/docs" }] },
+      { role: "tool", content: [{ type: "tool-result", id: "c1", name: "webfetch", result: { type: "text", value: "Public docs example\nconst snippet = 1\n~/example/path" } }] },
+    ])
+    withToolResult.agent = "tokensaver-light"
+    hooks["session:context"](withToolResult)
+    expect(JSON.stringify(withToolResult.messages)).toContain("Public docs example")
+    const lines2 = fs.readFileSync(path.join(dataDir, "metrics/requests.jsonl"), "utf8").trim().split("\n")
+    expect(JSON.parse(lines2[lines2.length - 1]).privacy_blocked).toBe(false)
   })
 
   test("L1 skips structured YAML/HTML-like text", () => {
@@ -120,6 +130,21 @@ describe("plugin", () => {
     const t2: any = { tool: "shell", status: "completed", sessionID: "ses_test", result: { content: html, metadata: {} } }
     hooks["tool:execute.after"](t2)
     expect(t2.result.content).toBe(html)
+  })
+
+  test("L1 shapes large non-code read/webfetch but never line-numbered code", () => {
+    const ev = contextEvent()
+    hooks["session:context"](ev)
+    const prose = Array.from({ length: 400 }, (_, i) => `paragraph ${i} ` + "word ".repeat(20)).join("\n")
+    for (const tool of ["read", "webfetch"]) {
+      const t: any = { tool, status: "completed", sessionID: "ses_test", result: { content: prose, metadata: {} } }
+      hooks["tool:execute.after"](t)
+      expect(t.result.content).toContain(`[tokensaver] ${tool} output compacted`)
+    }
+    const code = Array.from({ length: 400 }, (_, i) => `${i + 1}: function fn${i}() { return ${i} }`).join("\n")
+    const tc: any = { tool: "read", status: "completed", sessionID: "ses_test", result: { content: code, metadata: {} } }
+    hooks["tool:execute.after"](tc)
+    expect(tc.result.content).toBe(code)
   })
 
   test("L2 history CCR replaces old large tool results deterministically and keeps recent", () => {

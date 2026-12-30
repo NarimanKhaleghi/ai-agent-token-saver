@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
 
@@ -12,6 +13,8 @@ from . import diagnostics as diag_mod
 from . import updates as updates_mod
 from . import panel as panel_mod
 from . import doctor as doctor_mod
+from . import admission as admission_mod
+from . import capabilities as cap_mod
 from . import backup, config, freepool, guard as guard_mod, installer, managed, profiles, quota
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -288,21 +291,29 @@ def cmd_audit(a):
 
 
 def cmd_quality(a):
-    """Switch the default model to the local profile's quality model (one-command rollback target)."""
+    """Switch default and build-agent model to the local profile's quality model with backup."""
     local = _load_local_profile()
     if not local or not local.get("quality_model"):
         raise SystemExit("no quality_model in local profile")
     cfg_file = config.primary_config_file()
-    text = open(cfg_file).read()
+    with open(cfg_file) as f:
+        text = f.read()
     from . import jsonc
     prev = jsonc.find(text, "model")
+    prev_build = jsonc.find(text, "agents", "build", "model")
     p = os.path.join(config.data_dir(), "local-model-state.json")
-    st = {"previous": None if prev is jsonc._MISSING else prev, "config_file": cfg_file, "changed_at": __import__("datetime").datetime.now().astimezone().isoformat(timespec="seconds")}
+    st = {
+        "previous": None if prev is jsonc._MISSING else prev,
+        "previous_build": None if prev_build is jsonc._MISSING else prev_build,
+        "config_file": cfg_file,
+        "changed_at": __import__("datetime").datetime.now().astimezone().isoformat(timespec="seconds"),
+    }
     new_text = jsonc.set_object_key(text, ["model"], local["quality_model"])
+    new_text = jsonc.set_object_key(new_text, ["agents", "build", "model"], local["quality_model"])
     if not a.yes:
         print("DRY RUN: would set model ->", local["quality_model"], "(current:", st["previous"], ")")
         return 0
-    if prev == local["quality_model"]:
+    if prev == local["quality_model"] and prev_build == local["quality_model"]:
         print("model already set to", local["quality_model"])
         return 0
     backup.create_backup()
@@ -320,32 +331,134 @@ def cmd_quality(a):
 
 def cmd_default_model(a):
     p = os.path.join(config.data_dir(), "local-model-state.json")
-    if not os.path.isfile(p):
-        local = _load_local_profile()
-        target = local.get("default_model") if local else None
-        if not target:
-            raise SystemExit("no saved model state")
-        cfg_file = config.primary_config_file()
-        from . import jsonc
-        text = open(cfg_file).read()
-    else:
+    local = _load_local_profile()
+    local_build = None
+    if local and isinstance(local.get("agents"), dict):
+        b = local["agents"].get("build")
+        if isinstance(b, dict):
+            local_build = b.get("model")
+    if os.path.isfile(p):
         st = json.load(open(p))
         target = st.get("previous")
         cfg_file = st.get("config_file") or config.primary_config_file()
-        text = open(cfg_file).read()
+        with open(cfg_file) as f:
+            text = f.read()
+        target_build = st.get("previous_build")
+        if target_build is None:
+            target_build = local_build
+    else:
+        target = local.get("default_model") if local else None
+        target_build = local_build
+        if not target:
+            raise SystemExit("no saved model state")
+        cfg_file = config.primary_config_file()
+        with open(cfg_file) as f:
+            text = f.read()
     if not target:
         raise SystemExit("no previous default model recorded")
     if not a.yes:
-        print("DRY RUN: would restore model ->", target)
+        print("DRY RUN: would restore model ->", target, "(build agent ->", target_build, ")")
         return 0
     from . import jsonc
     new_text = jsonc.set_object_key(text, ["model"], target)
+    if target_build:
+        new_text = jsonc.set_object_key(new_text, ["agents", "build", "model"], target_build)
     backup.create_backup()
     tmp = cfg_file + ".tokensaver.tmp"
-    open(tmp, "w").write(new_text)
+    with open(tmp, "w") as f:
+        f.write(new_text)
     os.chmod(tmp, 0o600)
     os.replace(tmp, cfg_file)
-    print("model restored to", target)
+    print("model restored to", target, "(build agent ->", target_build, ")")
+    return 0
+
+
+def cmd_capabilities(a):
+    act = a.action
+    if act == "search":
+        res = cap_mod.search_skills(a.query, limit=a.limit)
+    elif act == "show":
+        res = cap_mod.show_skill(a.name)
+    elif act == "mcp-list":
+        res = cap_mod.mcp_list(shlex.split(a.command), timeout=a.timeout)
+    elif act == "mcp-inspect":
+        res = cap_mod.mcp_inspect(shlex.split(a.command), a.tool, timeout=a.timeout)
+    elif act == "mcp-call":
+        res = cap_mod.mcp_call(shlex.split(a.command), a.tool, json.loads(a.args or "{}"), timeout=a.timeout)
+    elif act == "mcp-catalog":
+        res = cap_mod.approved_mcp_catalog()
+    else:
+        raise SystemExit("unknown capabilities action")
+    if a.json:
+        _print(res, True)
+    else:
+        if isinstance(res, list):
+            for x in res:
+                if isinstance(x, dict) and "name" in x and "description" in x:
+                    print(f"{x['name']}: {x['description']} [{x.get('source','')}] {x.get('path','')}".rstrip())
+                else:
+                    print(json.dumps(x, ensure_ascii=False))
+        elif isinstance(res, dict) and "content" in res:
+            print(res["content"])
+        else:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_admit(a):
+    man = admission_mod.evaluate(
+        a.kind, a.source, name=a.name, scope=a.scope,
+        use_model=not getattr(a, "no_review", False),
+        review_model=getattr(a, "review_model", None) or None,
+        timeout=getattr(a, "timeout", 90) or 90,
+    )
+    out = {k: man.get(k) for k in ("id", "kind", "name", "scope", "decision", "reasons", "blockers",
+                                   "warnings", "footprint", "optimization", "source_sha256")}
+    out["model_review"] = man.get("model_review")
+    if a.yes:
+        if man.get("kind") == "skill" and man.get("decision") == "approved-candidate":
+            try:
+                out["installed"] = admission_mod.approve_skill(man, install=True)
+            except Exception as e:
+                out["install_error"] = str(e)
+                return 1
+        elif man.get("kind") != "skill" and man.get("decision") == "approved-candidate":
+            out["applied"] = admission_mod.approve_capability(man["id"], force=False)
+        else:
+            out["install_error"] = "candidate not approved-candidate; not installed"
+            return 1
+    if a.json:
+        _print(out, True)
+    else:
+        print(f"{out['id']}: decision={out['decision']} kind={out['kind']} scope={out['scope']}")
+        for r in out.get("reasons") or []:
+            print("  reason:", r)
+        for b in out.get("blockers") or []:
+            print("  blocker:", b)
+        for w in out.get("warnings") or []:
+            print("  warning:", w)
+        for o in out.get("optimization") or []:
+            print("  optimize:", o)
+        print("  footprint:", json.dumps(out.get("footprint"), ensure_ascii=False))
+        if out.get("installed"):
+            print("  installed:", out["installed"].get("installed_path"))
+    return 0 if man.get("decision") != "rejected" else 1
+
+
+def cmd_admission(a):
+    act = getattr(a, "action", "status")
+    if act == "status":
+        res = admission_mod.status()
+    elif act == "sync-policies":
+        res = admission_mod.sync_policies(yes=a.yes)
+    elif act == "approve":
+        res = admission_mod.approve_capability(a.id, force=getattr(a, "force", False))
+    else:
+        res = admission_mod.status()
+    if getattr(a, "json", False):
+        _print(res, True)
+    else:
+        print(json.dumps(res, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -428,6 +541,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("quality"); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_quality)
     p = sub.add_parser("default-model"); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_default_model)
     p = sub.add_parser("guard"); p.add_argument("--enforce", action="store_true"); p.add_argument("--list-tombstones", action="store_true"); p.set_defaults(func=cmd_guard)
+    p = sub.add_parser("capabilities"); p.add_argument("action", choices=["search", "show", "mcp-list", "mcp-inspect", "mcp-call", "mcp-catalog"]); p.add_argument("query", nargs="?"); p.add_argument("--name"); p.add_argument("--limit", type=int, default=5); p.add_argument("--command"); p.add_argument("--tool"); p.add_argument("--args", default="{}"); p.add_argument("--timeout", type=int, default=30); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_capabilities)
+    p = sub.add_parser("admit"); p.add_argument("kind", choices=["skill", "instruction", "agent", "mcp", "plugin"]); p.add_argument("source"); p.add_argument("--name"); p.add_argument("--scope", default="global"); p.add_argument("--no-review", action="store_true"); p.add_argument("--review-model"); p.add_argument("--timeout", type=int, default=90); p.add_argument("--yes", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_admit)
+    p = sub.add_parser("admission"); p.add_argument("action", nargs="?", default="status", choices=["status", "sync-policies", "approve"]); p.add_argument("id", nargs="?"); p.add_argument("--yes", action="store_true"); p.add_argument("--force", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_admission)
     p = sub.add_parser("doctor"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_doctor)
     p = sub.add_parser("bypass"); p.add_argument("action", choices=["on", "off"]); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_bypass)
     p = sub.add_parser("upgrade-opencode"); p.add_argument("--version"); p.add_argument("--timeout", type=int, default=600); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_upgrade)
