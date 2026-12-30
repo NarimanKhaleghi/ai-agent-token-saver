@@ -84,16 +84,29 @@ describe("plugin", () => {
     expect(t2.result.content).toBe(diff)
   })
 
-  test("public helper agent gets secret redaction before provider", () => {
+  test("public helper agent fails closed on secrets/code and allows public prose+URL", () => {
     const fakeKey = "sk-" + "b".repeat(24)
     const ev: any = contextEvent(undefined, [{ role: "user", content: [{ type: "text", text: `task key=${fakeKey}` }] }])
     ev.agent = "tokensaver-light"
     hooks["session:context"](ev)
     expect(JSON.stringify(ev.messages)).not.toContain(fakeKey)
-    expect(JSON.stringify(ev.messages)).toContain("[tokensaver:secret-redacted]")
-    const lines = fs.readFileSync(path.join(dataDir, "metrics/requests.jsonl"), "utf8").trim().split("\n")
-    const rec = JSON.parse(lines[lines.length - 1])
-    expect(rec.privacy_redactions).toBe(1)
+    expect(JSON.stringify(ev.messages)).toContain("privacy gate")
+    let lines = fs.readFileSync(path.join(dataDir, "metrics/requests.jsonl"), "utf8").trim().split("\n")
+    let rec = JSON.parse(lines[lines.length - 1])
+    expect(rec.privacy_blocked).toBe(true)
+
+    const ok: any = contextEvent(undefined, [{ role: "user", content: [{ type: "text", text: "Summarize the public page https://example.com/docs in 3 bullets." }] }])
+    ok.agent = "tokensaver-light"
+    hooks["session:context"](ok)
+    expect(JSON.stringify(ok.messages)).toContain("Summarize the public page")
+    lines = fs.readFileSync(path.join(dataDir, "metrics/requests.jsonl"), "utf8").trim().split("\n")
+    rec = JSON.parse(lines[lines.length - 1])
+    expect(rec.privacy_blocked).toBe(false)
+
+    const p: any = contextEvent(undefined, [{ role: "user", content: [{ type: "text", text: "Fix the bug in ~/private-repo/src/app.ts" }] }])
+    p.agent = "tokensaver-light"
+    hooks["session:context"](p)
+    expect(JSON.stringify(p.messages)).toContain("privacy gate")
   })
 
   test("L1 skips structured YAML/HTML-like text", () => {

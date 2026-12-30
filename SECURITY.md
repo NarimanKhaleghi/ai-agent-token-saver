@@ -24,10 +24,13 @@ private vulnerability reporting on the repository.
 - No automatic privacy/training setting changes and no enabling of `Use balance`.
 - Report data and local profiles stay under the user's XDG data/config directories (700/600) and are never
   pushed to GitHub.
-- Free/unknown-data-use helper agents are configured with file-tool permissions denied and are intended only
-  for bounded public packets. This is a policy boundary, not a proof that arbitrary text pasted by a parent
-  agent is public; never paste private code, customer data, credentials or full conversations into a free
-  helper. `freepool --probe` only sends synthetic public strings.
+- Free/unknown-data-use helper agents (`tokensaver-*`) are configured with file-tool permissions denied and
+  guarded by a fail-closed public-packet gate in the plugin: requests containing secrets, private filesystem
+  paths, emails/personal identifiers, code fences/diffs, structured code-like payloads or opaque encoded blobs
+  are replaced before reaching the provider with a safe refusal (escalate to a paid/private agent); system text
+  is path/secret/email-redacted for these helpers. This is deliberately conservative and heuristic, not a formal
+  proof of semantic publicness: prose can still contain private business context, so never paste private prose.
+  `freepool --probe` only sends synthetic public strings.
 - Guard/tombstone archive and compaction originals are stored under private 0700 directories with 0600 files;
   old originals expire via `store_retention_hours`. Redact/rotate credentials before sharing any log/report.
 

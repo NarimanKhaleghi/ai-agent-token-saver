@@ -168,6 +168,11 @@ points from the benchmark start, or reaches 90%; weekly 85%). Free runs do not c
 Built-in synthetic task `log_canary`: a 6,000-line log with exact canary values in the middle and at the end,
 forcing a full-output command. It checks both profiles on exactness and reports token/cache deltas.
 
+Real-repository suite: `python3 -m tokensaver bench --task real_repo_suite --manifest benchmarks/real_repos.json
+--repo opencode-hotkeys=/path/to/opencode-hotkeys --repo research-os=/path/to/research-os
+--repo tinyasr-obsidian-plugin=/path/to/tinyasr-obsidian-plugin --model ... --profile observe,l1-only --save out.json`
+runs 15 read-only exact-answer tasks across the three repos in disposable copies (no repository is modified).
+
 ## Publishing / CI
 
 - `python3 -m unittest discover -s tests` — JSONC editor, managed install/uninstall/repair, profiles, free-pool

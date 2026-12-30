@@ -432,7 +432,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("bypass"); p.add_argument("action", choices=["on", "off"]); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_bypass)
     p = sub.add_parser("upgrade-opencode"); p.add_argument("--version"); p.add_argument("--timeout", type=int, default=600); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_upgrade)
     p = sub.add_parser("tune"); p.add_argument("--propose", action="store_true"); p.set_defaults(func=cmd_tune)
-    p = sub.add_parser("bench"); p.add_argument("--task", default="log_canary"); p.add_argument("--model"); p.add_argument("--profile"); p.add_argument("--max-rolling-increase", type=float, default=35.0); p.add_argument("--json", action="store_true"); p.add_argument("--save"); p.add_argument("--dry-run", action="store_true"); p.set_defaults(func=cmd_bench)
+    p = sub.add_parser("bench"); p.add_argument("--task", default="log_canary"); p.add_argument("--model"); p.add_argument("--profile"); p.add_argument("--max-rolling-increase", type=float, default=35.0); p.add_argument("--json", action="store_true"); p.add_argument("--save"); p.add_argument("--dry-run", action="store_true"); p.add_argument("--manifest"); p.add_argument("--repo", action="append"); p.set_defaults(func=cmd_bench)
     return ap
 
 

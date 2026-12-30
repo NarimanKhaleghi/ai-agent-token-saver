@@ -154,6 +154,41 @@ function redactSecrets(value: any, depth = 0): { value: any; count: number } {
   return { value, count: 0 }
 }
 
+const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/
+const PRIVATE_PATH_RE = /(^|[\s"'`(])(?:\/(?:home|Users)\/[A-Za-z0-9._-]+[^\s"'`)]*|~\/[^\s"'`)]*|[A-Za-z]:\\Users\\[^\s"'`)]*)/
+
+function collectStrings(value: any, depth = 0, out: string[] = []): string[] {
+  if (depth > 8) return out
+  if (typeof value === "string") {
+    out.push(value)
+  } else if (Array.isArray(value)) {
+    for (const v of value) collectStrings(v, depth + 1, out)
+  } else if (value && typeof value === "object") {
+    for (const v of Object.values(value)) collectStrings(v, depth + 1, out)
+  }
+  return out
+}
+
+function publicPacketViolation(messages: AnyRecord[]): string | null {
+  for (const s of collectStrings(messages)) {
+    if (!s) continue
+    if (SECRET_RE.test(s)) return "secret-like token"
+    if (PRIVATE_PATH_RE.test(s)) return "private filesystem path"
+    if (EMAIL_RE.test(s)) return "email/personal identifier"
+    if (/```|diff --git /.test(s)) return "code/diff block"
+    if (s.length > 120 && looksProtected(s)) return "code/structured payload"
+    if (/[A-Za-z0-9+/]{160,}={0,2}/.test(s) || /[0-9a-fA-F]{160,}/.test(s)) return "opaque encoded payload"
+  }
+  return null
+}
+
+function sanitizeHelperText(s: string): string {
+  let out = redactSecrets(s).value
+  out = out.replace(new RegExp(PRIVATE_PATH_RE.source, "g"), "$1[private-path]")
+  out = out.replace(new RegExp(EMAIL_RE.source, "g"), "[email-redacted]")
+  return out
+}
+
 function ensureStore(storeDir: string): void {
   try {
     fs.mkdirSync(storeDir, { recursive: true, mode: 0o700 })
@@ -381,15 +416,33 @@ export default Plugin.define({
         for (const n of toolNames) toolSchemaChars += JSON.stringify(tools[n] ?? {}).length
         let messages: AnyRecord[] = Array.isArray(event.messages) ? event.messages : []
         let privacyRedactions = 0
-        // Free/unknown-data-use helper agents get a final secret-redaction pass
-        // before any text is handed to the provider.  This is a safety net for
-        // credentials; it does not replace the public-data policy for prose/code.
+        let privacyBlocked = false
+        // Free/unknown-data-use helper agents: fail-closed public-packet gate.
+        // If the request contains secrets, private paths, emails, code/diffs or
+        // opaque payloads, replace the whole request with a safe refusal so the
+        // provider never receives that packet.  System text is sanitized too.
         if (String(event.agent ?? "").startsWith("tokensaver-")) {
-          const rr = redactSecrets(messages)
-          if (rr.count > 0) {
-            privacyRedactions = rr.count
-            messages = rr.value
+          const violation = publicPacketViolation(messages)
+          if (violation) {
+            privacyBlocked = true
+            privacyRedactions = 1
+            messages = [{
+              role: "user",
+              content: [{
+                type: "text",
+                text: `[tokensaver] blocked by public-only privacy gate (${violation}); escalate this task to a paid/private agent instead.`,
+              }],
+            }]
             event.messages = messages
+            try {
+              logError("privacy.gate", `blocked public helper request: ${violation}`)
+            } catch {}
+          }
+          if (Array.isArray(event.system)) {
+            event.system = event.system.map((p: AnyRecord) => {
+              if (p && typeof p.text === "string") return { ...p, text: sanitizeHelperText(p.text) }
+              return p
+            })
           }
         }
         let msgBytes = 0
@@ -416,6 +469,7 @@ export default Plugin.define({
           msg_roles: roles,
           msg_chars: msgBytes,
           privacy_redactions: privacyRedactions,
+          privacy_blocked: privacyBlocked,
         })
 
         // L2 history CCR

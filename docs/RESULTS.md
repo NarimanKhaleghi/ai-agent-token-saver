@@ -6,13 +6,21 @@ circuit breaker (default +35 percentage points, hard 90% rolling / 85% weekly).
 
 ## Automated checks
 
-- `python3 -m unittest discover -s tests`: 36 tests pass (JSONC, managed install/uninstall/repair, profiles,
-  free-pool privacy/region/selection, guard safety, pre-existing ownership, fail-closed breaker, privacy scan).
+- `python3 -m unittest discover -s tests`: 37 tests pass (JSONC, managed install/uninstall/repair, profiles,
+  free-pool privacy/region/selection, guard safety, pre-existing ownership, fail-closed breaker, privacy scan,
+  15-task real-repo manifest invariants).
 - `cd plugin && bun test ../tests/plugin_probe.test.ts`: 7 tests pass (metrics, L1 shaping, free bypass,
   secret/code/YAML/HTML skip, public-helper secret redaction, deterministic L2 + exact retrieval).
 - `python3 scripts/check_privacy.py .`: clean.
 - All six built-in profiles + local profile validate; rolled install → delete runtime/config → `repair` →
   `uninstall` round-trip preserves user keys, comments and JSONC object equality on a disposable HOME.
+
+## Privacy gate checks
+
+- Public-helper (`tokensaver-*`) requests are fail-closed: secrets, private filesystem paths (`/home/...`,
+  `~/...`), emails, code fences/diffs, structured code-like payloads and opaque encoded blobs replace the
+  whole request with a safe refusal; helper system text is secret/path/email sanitized. Public prose + URL is
+  allowed. Unit tests cover secret, private-path and allowed-public cases.
 
 ## Free-model qualification (isolated public probes, $0)
 
@@ -57,6 +65,37 @@ promotion evidence requires paired per-turn cost/cache evaluation.
 Earlier exploratory runs (kept in private reports) showed the same direction but with variance: `observe`
 57,595 vs `l1-only`/`balanced` ~28,155, and one earlier attribution run where observe/l1-only failed before
 retry. The public docs treat those as exploratory, not as a repeated-result claim.
+
+## Real-repository 15-task suite (isolated copies, paid deepseek#low)
+
+Manifest: `benchmarks/real_repos.json` (5 read-only exact-answer navigation/extraction tasks per repo across
+`opencode-hotkeys`, `research-os`, `tinyasr-obsidian-plugin`). Each task ran in a disposable repo copy and a
+disposable HOME; repositories and tests were not modified. Quota rolling remained 11% before/after.
+
+| Profile | Passed | opencode-hotkeys | research-os | tinyasr | Total input (uncached + cache) |
+|---|---:|---:|---:|---:|---:|
+| `observe` | 15/15 | 5/5 (66,090) | 5/5 (70,181) | 5/5 (74,833) | 211,104 |
+| `l1-only` | 15/15 | 5/5 (64,813) | 5/5 (78,149) | 5/5 (75,116) | 218,078 |
+
+Quality parity: both profiles solved every task. These QA tasks mostly read small files (no >12KB shell output
+above the L1 threshold), so L1 was not expected to save tokens here; the suite validates correctness and the
+fail-closed benchmark/breaker path, not a token promotion. Shell-output-heavy/multi-step coding tasks remain a
+separate workload class (see the exploratory hotkeys bugfix report).
+
+## External candidates (isolated checks)
+
+- **Headroom 0.46.0** (venv): compressed a synthetic 35,040-token log to 116 tokens (~99.7%) with
+  `router:log`, retaining the exact error line and a retrieval hash. Not installed live (proxy hop, extra
+  dependency; native L1 covers the reversible output shaping use case).
+- **DCP V2 fork 4.0.2**: required peer `@opencode-ai/plugin@0.0.0-beta-18992` separate from V2's
+  `@opencode/plugin`; loaded and answered a smoke prompt in isolated OpenCode 2.7.0 (rc 0). Not installed live
+  (AGPL-3.0-or-later, duplicate pruning layer, peer-version coupling).
+- **Sleev**: closed-source; excluded without install/testing.
+- **OmniRoute 3.8.56**: installed into a disposable `~/.cache` lab (1,353 packages, 4m, no live service
+  started); CLI `--version`, compression and context-engineering subcommand help executed successfully
+  (`compression preview` requires its server, which was not started to avoid live-port/gateway side effects).
+  Not enabled live: native plugin remains the default; isolated end-to-end proxy routing remains a separate
+  opt-in lab.
 
 ## Notes / limitations
 

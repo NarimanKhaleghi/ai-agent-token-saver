@@ -101,3 +101,13 @@ because turn-1 model trajectories vary (one L2 pair took 3 extra steps before L2
 across the three pairs is worse for l2-only (179,632 vs 105,907), so **L2 is not proven as a universal default
 promotion**. It remains opt-in/available (profile `l2-only` or `balanced`) and L2 pointer text is deterministic
 per content hash (unit-tested). Any promotion must use paired per-turn evaluation and cost/cache weighting.
+
+## Real-repository 15-task suite (31 Dec 2026)
+
+`benchmarks/real_repos.json` has 15 read-only exact-answer tasks across `opencode-hotkeys`, `research-os` and
+`tinyasr-obsidian-plugin` (5 each), run in disposable copies/HOMEs with `observe` and `l1-only`, paid
+`deepseek-v4.1-flash#low`. Result: **15/15 pass in both profiles** (all three repos 5/5 each); total input
+211,104 (`observe`) vs 218,078 (`l1-only`) — no meaningful saving expected because these QA tasks read small
+files and do not trigger L1's large-output threshold; rolling quota stayed 11% before/after. This suite checks
+correctness and the fail-closed benchmark path; shell-output-heavy coding work is covered by `log_canary` and
+the exploratory real-repo bugfix run.

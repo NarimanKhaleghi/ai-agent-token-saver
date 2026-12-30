@@ -1,0 +1,23 @@
+{
+  "suite": "real_repo_15_exact",
+  "note": "Read-only real-repository navigation/extraction tasks across three repositories. Clone/copy the repos at the paths passed with --repo name=path; no repository is modified. Expected strings are checked after lowercasing and removing whitespace/quotes/backticks.",
+  "tasks": [
+    {"id": "hotkeys-default-preset", "repo": "opencode-hotkeys", "prompt": "Read-only task. In this repository, what is DEFAULT_PRESET in src/core/presets.ts? Reply with exactly the value and nothing else.", "expected": "native"},
+    {"id": "hotkeys-notes-next", "repo": "opencode-hotkeys", "prompt": "Read-only task. In presets/notes.json, what keybinding is assigned to hotkeys.next? Reply with only the normalized key string.", "expected": "ctrl+tab"},
+    {"id": "hotkeys-modifier-order", "repo": "opencode-hotkeys", "prompt": "Read-only task. In src/core/keys.ts, what is MODIFIER_ORDER in order? Reply with comma-separated lowercase modifier names only.", "expected": "ctrl, alt, shift, meta"},
+    {"id": "hotkeys-version", "repo": "opencode-hotkeys", "prompt": "Read-only task. What version is declared in package.json? Reply with only the version string.", "expected": "1.0.0"},
+    {"id": "hotkeys-test-files", "repo": "opencode-hotkeys", "prompt": "Read-only task. How many TypeScript test files (*.test.ts) are in tests/? Reply with only the number.", "expected": "8"},
+
+    {"id": "research-version", "repo": "research-os", "prompt": "Read-only task. What is __version__ in scripts/__init__.py? Reply with only the version string.", "expected": "1.4.0"},
+    {"id": "research-standard-searches", "repo": "research-os", "prompt": "Read-only task. In scripts/core/budget.py PROFILES, what is the searches ceiling for the standard profile? Reply with only the number.", "expected": "8"},
+    {"id": "research-deep-spend", "repo": "research-os", "prompt": "Read-only task. In scripts/core/budget.py PROFILES, what is max_spend_usd for the deep profile? Reply with only the number.", "expected": "2"},
+    {"id": "research-journal-half-life", "repo": "research-os", "prompt": "Read-only task. In scripts/core/credibility.py HALF_LIFE_DAYS, what is the value for journal-article? Reply with only the integer.", "expected": "1095"},
+    {"id": "research-http-timeout", "repo": "research-os", "prompt": "Read-only task. In scripts/lib/http.py, what is DEFAULT_TIMEOUT? Reply with only the number exactly as written.", "expected": "15.0"},
+
+    {"id": "tinyasr-abi", "repo": "tinyasr-obsidian-plugin", "prompt": "Read-only task. What is engineAbiVersion in src/data/pins.json? Reply with only the number.", "expected": "10"},
+    {"id": "tinyasr-license", "repo": "tinyasr-obsidian-plugin", "prompt": "Read-only task. What is tinyAsrLicense in src/data/pins.json? Reply with only the value.", "expected": "Apache-2.0"},
+    {"id": "tinyasr-generated-at", "repo": "tinyasr-obsidian-plugin", "prompt": "Read-only task. What is generatedAt in src/data/model-catalog.json? Reply with only the ISO date string.", "expected": "2026-12-30"},
+    {"id": "tinyasr-commit", "repo": "tinyasr-obsidian-plugin", "prompt": "Read-only task. What is tinyAsrCommit in src/data/pins.json? Reply with only the full hash.", "expected": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84"},
+    {"id": "tinyasr-model-count", "repo": "tinyasr-obsidian-plugin", "prompt": "Read-only task. How many entries are in the models array in src/data/model-catalog.json? Reply with only the number.", "expected": "38"}
+  ]
+}

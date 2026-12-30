@@ -74,6 +74,24 @@ maintainers do not have to rediscover it. Re-verify before acting: model catalog
 - **Local inference**: not practical on 15 GB RAM shared with desktop load; deterministic/native compaction is
   the first lever.
 
+## Additional isolated checks (31 Dec 2026 second pass)
+
+- **Headroom 0.46.0** (`headroom-ai` in a disposable venv): `headroom.compress()` with
+  `CompressConfig(compress_user_messages=True)` reduced a 35,040-token synthetic 3,000-line log to 116 tokens
+  (~99.7%) via `router:log:0.00`, kept the exact `ERROR failed at ...` line, and emitted a retrieval hash.
+  Not installed live: it is a proxy/compression layer, while native L1 already does reversible shaping with no
+  extra hop and preserves free-model bypass/no-fallback semantics.
+- **DCP V2 fork (`@p4r4d0xb0x/opencode-dcp`) 4.0.2** (AGPL-3.0-or-later, npm): package was unpacked to a
+  disposable directory; it imports `@opencode-ai/plugin@0.0.0-beta-18992` as a peer (separate from V2's
+  `@opencode/plugin`), needed that peer installed separately, then loaded and answered `DCP_OK` in an isolated
+  OpenCode 2.7.0 session (rc 0, no stderr). Not installed live: AGPL license, duplicate/competing pruning layer,
+  and extra peer-version coupling; no end-to-end pruning benchmark was run.
+- **Sleev:** closed-source; cannot be independently audited/tested here; excluded by policy.
+- **OmniRoute 3.8.56:** installed in a disposable `~/.cache` lab (1,353 packages, 4m, `--ignore-scripts`);
+  CLI `--version` printed 3.8.56 and `compression --help` / `context-eng --help` worked. A live gateway/server
+  test was not run (would need a dedicated port/profile and provider routing); not enabled live — native
+  remains default and proxy-end-to-end routing is a separate explicit experiment.
+
 ## Benchmark evidence (this package)
 
 See `docs/BENCHMARKS.md` for the synthetic `log_canary` result: `balanced` reduced total input tokens by ~51%

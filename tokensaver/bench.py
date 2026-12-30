@@ -229,6 +229,87 @@ def report_quota_check(snap: dict) -> tuple[float | None, float | None]:
     return _pct(snap, "rolling"), _pct(snap, "weekly")
 
 
+def _copy_repo_for_task(src: str, dst: str) -> None:
+    """Copy a repository snapshot without VCS/dependency/cache directories."""
+    ignore = shutil.ignore_patterns(".git", "node_modules", ".venv", "venv", "__pycache__",
+                                    ".pytest_cache", ".mypy_cache", "dist", "build", ".next", "coverage",
+                                    ".upstream-cache", ".ci-upstream", ".turbo", ".cache")
+    shutil.copytree(src, dst, ignore=ignore, symlinks=True)
+
+
+def _norm_answer(s: str) -> str:
+    return re.sub(r"[\s`'\"\[\](){}:]+", "", str(s).lower())
+
+
+def run_real_repo_suite(tasks: list[dict], repo_paths: dict[str, str], models: list[str],
+                        profiles: list[str | None], timeout: int = 180,
+                        max_rolling_increase: float = 35.0, max_rolling_abs: float = 90.0,
+                        max_weekly_abs: float = 85.0) -> dict:
+    start_q = _quota_snapshot()
+    start_roll, start_week = report_quota_check(start_q)
+    results = []
+    aborted = None
+    for model in models:
+        is_paid = _is_paid_model(model)
+        for profile in profiles:
+            for task in tasks:
+                q_before = _quota_snapshot()
+                roll, week = report_quota_check(q_before)
+                if is_paid:
+                    if roll is None or week is None:
+                        aborted = "quota unavailable for paid run; blocked by fail-closed circuit breaker (real repo suite)"
+                        break
+                    if start_roll is None or start_week is None:
+                        aborted = "start quota unavailable for paid run; blocked by fail-closed circuit breaker"
+                        break
+                    if roll >= start_roll + max_rolling_increase or roll >= max_rolling_abs or week >= max_weekly_abs:
+                        aborted = f"quota circuit breaker: rolling={roll}% (start {start_roll}%), weekly={week}%"
+                        break
+                repo = task.get("repo")
+                src = repo_paths.get(repo)
+                iso = None
+                if not src or not os.path.isdir(src):
+                    results.append({"task": task.get("id"), "repo": repo, "model": model, "profile": profile or "none",
+                                    "error": f"repo path missing: {repo}", "score": {"pass": False}})
+                    continue
+                try:
+                    iso = make_isolated_home(profile=profile, label="reposuite", copy_db=is_paid)
+                    work = os.path.join(iso["root"], "work", repo)
+                    os.makedirs(os.path.dirname(work), exist_ok=True)
+                    _copy_repo_for_task(src, work)
+                    r = run_prompt(iso["env"], work, task["prompt"], model, timeout=timeout)
+                    text = str(r.get("text") or "")
+                    ok = _norm_answer(task.get("expected", "")) in _norm_answer(text) and r.get("returncode") == 0
+                    results.append({
+                        "task": task.get("id"), "repo": repo, "model": model, "profile": profile or "none",
+                        "expected": task.get("expected"), "answer_tail": text.strip()[-200:],
+                        "score": {"pass": bool(ok)},
+                        "returncode": r.get("returncode"), "steps": r.get("steps"), "tokens": r.get("tokens"),
+                        "elapsed_s": r.get("elapsed_s"), "errors": r.get("errors"),
+                        "quota_before": {"rolling": q_before.get("rolling"), "weekly": q_before.get("weekly")},
+                    })
+                except Exception as e:
+                    results.append({"task": task.get("id"), "repo": repo, "model": model, "profile": profile or "none",
+                                    "score": {"pass": False}, "error": f"{type(e).__name__}: {str(e)[:200]}"})
+                finally:
+                    if iso:
+                        cleanup_isolated(iso)
+            if aborted:
+                break
+        if aborted:
+            break
+    summary = {}
+    for prof in profiles:
+        name = prof or "none"
+        rs = [r for r in results if r.get("profile") == name]
+        summary[name] = {"total": len(rs), "pass": sum(1 for r in rs if r.get("score", {}).get("pass"))}
+    return {"task": "real_repo_suite", "suite": "real_repo_15_exact",
+            "started_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "aborted": aborted,
+            "budget": {"max_rolling_increase": max_rolling_increase, "max_rolling_abs": max_rolling_abs, "max_weekly_abs": max_weekly_abs},
+            "summary": summary, "quota_start": start_q, "quota_end": _quota_snapshot(), "results": results}
+
+
 def run_l2_multiturn(models: list[str], profiles: list[str | None], timeout: int = 180,
                       max_rolling_increase: float = 35.0, max_rolling_abs: float = 90.0,
                       max_weekly_abs: float = 85.0) -> dict:
@@ -415,10 +496,27 @@ def main_from_args(a) -> int:
         result = run_log_benchmark(models, profiles, max_rolling_increase=getattr(a, "max_rolling_increase", 35.0) or 35.0)
     elif getattr(a, "task", None) == "l2_multiturn":
         result = run_l2_multiturn(models, profiles, max_rolling_increase=getattr(a, "max_rolling_increase", 35.0) or 35.0)
+    elif getattr(a, "task", None) == "real_repo_suite":
+        manifest = getattr(a, "manifest", None) or os.path.join(REPO_ROOT, "benchmarks", "real_repos.json")
+        with open(manifest) as f:
+            tasks = json.load(f).get("tasks", [])
+        repo_paths = {}
+        for item in (getattr(a, "repo", None) or []):
+            if "=" not in item:
+                raise SystemExit("--repo expects name=path")
+            name, path = item.split("=", 1)
+            repo_paths[name] = os.path.abspath(path)
+        result = run_real_repo_suite(tasks, repo_paths, models, profiles,
+                                     max_rolling_increase=getattr(a, "max_rolling_increase", 35.0) or 35.0)
     else:
         raise SystemExit(f"unknown task: {a.task}")
     if getattr(a, "json", False):
         print(json.dumps(result, indent=2, ensure_ascii=False))
+    elif result["task"] == "real_repo_suite":
+        print(f"task={result['task']} aborted={result['aborted']} summary={result.get('summary')}")
+        for r in result["results"]:
+            if not r.get("score", {}).get("pass"):
+                print(f"  FAIL {r.get('profile')} {r.get('task')} expected={r.get('expected')} got={(r.get('answer_tail') or '')[-80:]!r} err={r.get('error')}")
     elif result["task"] == "l2_multiturn":
         print(f"task={result['task']} aborted={result['aborted']}")
         for r in result["results"]:

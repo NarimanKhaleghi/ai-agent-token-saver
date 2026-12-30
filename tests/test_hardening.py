@@ -122,6 +122,20 @@ class ProfileStrictnessTest(unittest.TestCase):
                 profiles.validate_profile(q)
 
 
+class RealRepoManifestTest(unittest.TestCase):
+    def test_manifest_has_15_tasks_three_repos(self):
+        p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "benchmarks", "real_repos.json")
+        with open(p) as f:
+            data = json.load(f)
+        tasks = data["tasks"]
+        self.assertEqual(len(tasks), 15)
+        self.assertEqual(len({t["id"] for t in tasks}), 15)
+        self.assertEqual({t["repo"] for t in tasks}, {"opencode-hotkeys", "research-os", "tinyasr-obsidian-plugin"})
+        for t in tasks:
+            self.assertTrue(t["prompt"].startswith("Read-only task."))
+            self.assertTrue(t["expected"])
+
+
 class BenchBreakerTest(unittest.TestCase):
     def test_paid_fail_closed_when_quota_unavailable(self):
         with mock.patch.object(bench, "_quota_snapshot", return_value={"ok": False}):
