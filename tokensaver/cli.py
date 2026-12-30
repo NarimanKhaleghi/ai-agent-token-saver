@@ -10,6 +10,7 @@ import sys
 from . import audit as audit_mod
 from . import diagnostics as diag_mod
 from . import updates as updates_mod
+from . import panel as panel_mod
 from . import backup, config, freepool, guard as guard_mod, installer, managed, profiles, quota
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -199,6 +200,10 @@ def cmd_models(a):
     return 0
 
 
+def cmd_panel(a):
+    return panel_mod.serve(host=a.host, port=a.port)
+
+
 def cmd_updates(a):
     res = updates_mod.check()
     if a.json:
@@ -325,6 +330,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("repair"); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_repair)
     p = sub.add_parser("freepool"); p.add_argument("--json", action="store_true"); p.add_argument("--offline", action="store_true"); p.set_defaults(func=cmd_freepool)
     p = sub.add_parser("models"); p.add_argument("--json", action="store_true"); p.add_argument("--save"); p.set_defaults(func=cmd_models)
+    p = sub.add_parser("panel"); p.add_argument("--host", default="127.0.0.1"); p.add_argument("--port", type=int, default=47800); p.set_defaults(func=cmd_panel)
     p = sub.add_parser("updates"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_updates)
     p = sub.add_parser("diagnostics"); p.add_argument("--days", type=int, default=14); p.add_argument("--json", action="store_true"); p.add_argument("--save"); p.set_defaults(func=cmd_diagnostics)
     p = sub.add_parser("audit"); p.add_argument("--json", action="store_true"); p.add_argument("--save"); p.set_defaults(func=cmd_audit)

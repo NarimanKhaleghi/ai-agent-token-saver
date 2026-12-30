@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "name": "l2-only",
+  "description": "Benchmark/attribution profile: only deterministic history CCR (L2) for paid models; no L1 output shaping and no config overrides.",
+  "plugin": {
+    "enabled": true,
+    "observe_only": false,
+    "tool_result_shaping": {
+      "enabled": false,
+      "min_bytes": 12000,
+      "min_lines": 160,
+      "head_lines": 30,
+      "tail_lines": 50,
+      "max_error_lines": 80,
+      "max_summary_bytes": 12000,
+      "free_models_bypass": true,
+      "store_retention_hours": 72
+    },
+    "history_ccr": {
+      "enabled": true,
+      "protect_recent_turns": 2,
+      "min_bytes": 4000,
+      "max_summary_bytes": 1000,
+      "store_retention_hours": 72
+    }
+  },
+  "config": {
+    "update": "notify",
+    "compaction": null,
+    "tool_output": null,
+    "model": null
+  },
+  "free_pool": {
+    "enabled": false,
+    "auto_update": false,
+    "allow_training": "off",
+    "allow_limited_regions": false
+  }
+}

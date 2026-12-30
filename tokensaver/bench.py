@@ -187,6 +187,70 @@ def run_prompt(env: dict, cwd: str, prompt: str, model: str, timeout: int = 180)
     return parsed
 
 
+def run_prompt_continue(env: dict, cwd: str, prompt: str, model: str, session_id: str | None = None, timeout: int = 180) -> dict:
+    binary = config.find_opencode_binary()
+    cmd = [binary, "--standalone", "run", "--format", "json", "--auto", "--model", model]
+    if session_id:
+        cmd += ["--session", session_id]
+    cmd.append(prompt)
+    t0 = time.time()
+    try:
+        r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+        out, err, code = r.stdout, r.stderr, r.returncode
+    except subprocess.TimeoutExpired as e:
+        out, err, code = (e.stdout or ""), (e.stderr or ""), 124
+    parsed = parse_jsonl(out)
+    parsed.update({"returncode": code, "elapsed_s": round(time.time() - t0, 1), "stderr_tail": (err or "")[-400:]})
+    return parsed
+
+
+def build_l2_fixture(path: str) -> dict:
+    lines = []
+    canary_line = 900
+    canary = "L2-CANARY-5e2D-71Qa"
+    for i in range(1, 1801):
+        if i == canary_line:
+            lines.append(f"record {i:05d} audit-marker value={canary}")
+        else:
+            lines.append(f"record {i:05d} payload=" + ("abcdefghij" * 3) + f" idx={i % 97}")
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    return {"lines": 1800, "bytes": os.path.getsize(path), "canary": canary, "canary_line": canary_line}
+
+
+def run_l2_multiturn(models: list[str], profiles: list[str | None], timeout: int = 180) -> dict:
+    start_q = _quota_snapshot()
+    results = []
+    for model in models:
+        for profile in profiles:
+            iso = make_isolated_home(profile=profile, label="l2bench")
+            work = os.path.join(iso["root"], "work"); os.makedirs(work)
+            fx = build_l2_fixture(os.path.join(work, "data.txt"))
+            sid = None
+            turns = []
+            prompts = [
+                "Use the read tool to read the entire file data.txt in the current directory (one call) and then reply exactly: READ_DONE",
+                "Reply with exactly: TURN_TWO",
+                "Using the conversation context and tools, find the exact `value=` on the audit-marker line inside data.txt (it is near the middle). Reply with exactly that value and nothing else.",
+            ]
+            for prompt in prompts:
+                r = run_prompt_continue(iso["env"], work, prompt, model, session_id=sid, timeout=timeout)
+                sid = r.get("session_id") or sid
+                turns.append({"tokens": r.get("tokens"), "steps": r.get("steps"), "rc": r.get("returncode"), "text_tail": (r.get("text") or "")[-120:], "errors": r.get("errors")})
+                if r.get("returncode") != 0:
+                    break
+            score = {"pass": fx["canary"] in (turns[-1].get("text_tail") or ""), "canary": fx["canary"], "canary_line": fx["canary_line"]}
+            metrics = {}
+            mfile = os.path.join(iso["ts_data"], "metrics", "requests.jsonl")
+            if os.path.isfile(mfile):
+                recs = [json.loads(l) for l in open(mfile) if l.strip()]
+                metrics = {"requests": len(recs), "msg_chars": [x.get("msg_chars") for x in recs]}
+            results.append({"model": model, "profile": profile or "none", "fixture": fx, "turns": turns, "score": score, "plugin_metrics": metrics})
+            cleanup_isolated(iso)
+    return {"task": "l2_multiturn", "started_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "quota_start": start_q, "quota_end": _quota_snapshot(), "results": results}
+
+
 def _quota_snapshot() -> dict:
     return quota.fetch_usage().to_dict()
 
@@ -301,6 +365,8 @@ def main_from_args(a) -> int:
     profiles = [None if p in ("none", "off") else p for p in profiles_raw.split(",")]
     if getattr(a, "task", None) in (None, "log_canary"):
         result = run_log_benchmark(models, profiles, max_rolling_increase=getattr(a, "max_rolling_increase", 35.0) or 35.0)
+    elif getattr(a, "task", None) == "l2_multiturn":
+        result = run_l2_multiturn(models, profiles)
     else:
         raise SystemExit(f"unknown task: {a.task}")
     if getattr(a, "json", False):

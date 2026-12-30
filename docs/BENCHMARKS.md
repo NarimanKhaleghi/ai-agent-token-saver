@@ -76,3 +76,16 @@ observe 57,847). `balanced` matched it on this single-turn task; L2 history CCR 
 large results are re-sent in later turns (deterministic pointer behavior covered by unit tests).
 Note: two initial `observe`/`l1-only` attempts hit a transient `provider.no-route`/model-unavailable catalog
 fetch error in the isolated server and were rerun successfully; both were excluded from the table.
+
+## L2 history CCR multi-turn test (observe vs l2-only, 31 Dec 2026)
+
+`opencode-go/deepseek-v4.1-flash#low`, isolated HOME, 3-turn session on a 1,800-line synthetic data file (read
+with the read tool in turn 1; exact middle-line canary requested in turn 3):
+
+| Profile | Exact canary | Turns | Total uncached input | Total cache read | Total input | Turn-3 cache read |
+|---|---:|---:|---:|---:|---:|---:|
+| `observe` | yes | 3/3 | 49,237 | 213,760 | 262,997 | 47,616 |
+| `l2-only` | yes | 3/3 | 44,499 | 128,000 | 172,499 | 6,144 |
+
+- Multiturn input **-34.4%** with exact retrieval; turn-3 cache read dropped **-87.1%** while the answer
+  stayed byte-exact (`L2-CANARY-5e2D-71Qa`). L2 pointer text is deterministic per content hash (unit-tested).

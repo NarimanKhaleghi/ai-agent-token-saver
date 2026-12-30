@@ -69,6 +69,7 @@ python3 uninstall.py --yes --purge-data   # also remove reports/backups (explici
 | `conservative` | on | new huge shell/execute output for paid models only; exact original saved | off | `compaction.keep.tokens=24000` | off |
 | `balanced` | on | same, lower threshold | old large tool results replaced by deterministic pointer | + `compaction.buffer="20%"`, smaller `tool_output` caps | off |
 | `l1-only` | on | balanced thresholds | off | none (`null`) | off |
+| `l2-only` | on | off | on (deterministic history CCR) | none (`null`) | off |
 | `lab` | on | aggressive thresholds | aggressive | aggressive | on (`public-only`) |
 
 **Free models bypass L1 and L2 by default** (`free_models_bypass: true`): sessions on free-tier models get the
@@ -119,6 +120,13 @@ causes compaction to be skipped (fail-safe).
   `tombstones.json` list enforced: removed MCP servers/providers/skills/paths cannot silently reappear through
   auto-sync or updates. Explicit restoration remains a manual decision. A sample user timer can run it every
   10 minutes (`maintenance/tokensaver-guard.*`).
+
+## Optional read-only panel
+
+`python3 -m tokensaver panel` serves a stdlib-only dashboard on `127.0.0.1:47800` with a random token stored
+in `$XDG_DATA_HOME/opencode-tokensaver/panel-token` (`0600`): shows status, Go quota percentages, free-pool
+counts and fixed-context sizes. It does not expose prompts/secrets, has no mutation endpoints and rejects
+non-loopback hosts. Use Ctrl+C to stop; nothing runs in the background.
 
 ## Free-model pool and helpful subagents
 
