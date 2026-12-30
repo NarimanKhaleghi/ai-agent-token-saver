@@ -43,3 +43,20 @@ private code, paths or prompts from real repositories. Run them yourself with `p
 - No universal quality claim across all models or tasks; results are for this synthetic task and version.
 - Real-repository multi-file tasks and long-session compaction tests are listed as next steps in the plan and
   should be run in isolated worktrees before promoting thresholds for a specific workflow.
+
+## Second task — small TypeScript/Bun regression fix (anonymized real repo)
+
+A clean 49-test TypeScript/Bun plugin repository (copy, no private paths recorded) with one synthetic one-line
+regression in a key-normalization function. Prompt: run tests, find root cause, fix source with minimal change,
+do not modify tests, re-run tests. Isolated HOME, profile `balanced`, OpenCode 2.7.0, 30 Dec 2026.
+
+| Model | Solved | Steps | Uncached input | Cache read | Output | Reasoning |
+|---|---:|---:|---:|---:|---:|---:|
+| `opencode-go/deepseek-v4.1-flash#low` | yes | 5 | 6,074 | 31,232 | 364 | 44 |
+| `opencode-go/kimi-k3.2-flash#low` | yes | 5 | 7,097 | 26,176 | 390 | 20 |
+| `opencode-go/hy4-flash#high` | yes | 8 | 10,375 | 61,952 | 411 | 184 |
+
+All three left tests unmodified and reached 49 pass / 0 fail. `hy4-flash#high` needed more steps and ~2x input
+tokens, so it is not preferred for multi-step coding despite its low per-token price. `deepseek-v4.1-flash`
+matched the quality reference on this task with much lower allowance-per-token than `kimi-k3.2-flash`; keep
+`kimi-k3.2-flash` as the quality-first override for risky tasks.
