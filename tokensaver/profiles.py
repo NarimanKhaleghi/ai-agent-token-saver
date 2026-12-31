@@ -41,7 +41,7 @@ def validate_profile(p: dict) -> None:
     for k in ("enabled", "observe_only", "tool_result_shaping", "history_ccr"):
         if k not in plug:
             fail(f"plugin.{k} missing")
-    if set(plug) - {"enabled", "observe_only", "tool_result_shaping", "history_ccr"}:
+    if set(plug) - {"enabled", "observe_only", "tool_result_shaping", "history_ccr", "admission_guard"}:
         fail("unknown plugin keys")
     if not isinstance(plug["enabled"], bool) or not isinstance(plug["observe_only"], bool):
         fail("plugin.enabled/observe_only must be booleans")
@@ -71,6 +71,13 @@ def validate_profile(p: dict) -> None:
             fail(f"history_ccr.{k} must be an integer >= {minimum}")
     if "pointerize_code" in hc and not isinstance(hc["pointerize_code"], bool):
         fail("history_ccr.pointerize_code must be boolean")
+    if "admission_guard" in plug:
+        ag = plug["admission_guard"]
+        if not isinstance(ag, dict) or set(ag) - {"enabled", "block_direct_shell"}:
+            fail("plugin.admission_guard must be an object with optional enabled/block_direct_shell")
+        for k, v in ag.items():
+            if not isinstance(v, bool):
+                fail(f"admission_guard.{k} must be boolean")
     cfg = p["config"]
     if not isinstance(cfg, dict):
         fail("config must be an object")

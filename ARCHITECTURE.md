@@ -65,14 +65,22 @@ previous owned entries first (preserving any user-modified ones), then applying 
 
 ## Universal adapter layer (self-optimization)
 
-- `tokensaver/adapters.py` detects agent environments and returns a read-only inventory. OpenCode has full
-  plugin/policy/MCP/L1 automation; Claude Code, Codex, OpenClaw, Hermes, ZCode, Zed and generic roots support
-  approved file-level skill description shortening and marked concise-instruction block insertion with
-  backups/rollback (MCP edits stay advisory/fail-closed, covered by fixture tests).
+- `tokensaver/adapters.py` detects agent environments and returns a read-only inventory (`support: "full"` on
+  OpenCode, `"file-level"` elsewhere; `full_config_writable` only on OpenCode, `hooks_supported` on Claude
+  Code/Codex). OpenCode has plugin L1/L2, `policies` allowlists, `permission.hook("evaluate")` hard Admission
+  gate and hash-verified 2-minute guard. Non-OpenCode adapters support consent-approved file-level skill
+  shortening and concise-instruction blocks (with backup/rollback); Claude Code can also install consent-gated
+  `PreToolUse` admission + `PostToolUse` Bash stdout L1 hooks (`updatedToolOutput` shape-preserving) and Codex
+  can install a consent-gated `PreToolUse` admission hook (`~/.codex/hooks.json`, Codex user trust review
+  required). `tokensaver/hook_runner.py` fails open on errors. MCP edits on non-OpenCode adapters remain advisory.
 - `usage.py` attaches measured usage from OpenCode SQLite or JSONL transcripts; unavailable usage is labelled
   `unavailable` and never treated as unused.
 - `planner.py` builds SHA-256-integrity plans with per-item evidence, tier, risk, consequence and applicability.
 - `consent.py` records explicit item approvals; `apply_plan.py` only applies approved, applicable items using
-  backups/quarantine and supports `rollback_plan`; `verify.py` checks applied state and config parse.
+  safety snapshot + per-item backups and drift-safe `rollback_plan` (post-apply edits refused unless `--force`,
+  with `rollback-safety/` copies); `verify.py` checks applied state. `tokensaver/audit.py` writes secret-free
+  `logs/audit.jsonl` (`0600`); `backup.py` writes `manifest.json` + `manifest.json.sha256` and tree hashes;
+  `scripts/rollback.py` is preview-only without `--yes`, verifies all hashes before touching files, takes an undoable
+  pre-restore safety snapshot and merges directories without deleting post-backup files.
 - Root `SKILL.md` is the agent-facing protocol (audit first, ask, apply only approved, verify/rollback,
   evidence labels, strongest-model recommendation). `skills_audit.py` optimizes skills safely.

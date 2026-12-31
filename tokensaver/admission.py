@@ -16,7 +16,7 @@ import shlex
 import sqlite3
 from typing import Any
 
-from . import backup, bench, capabilities, config, jsonc
+from . import audit, backup, bench, capabilities, config, jsonc
 
 SECRET_RE = re.compile(
     r"(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
@@ -89,6 +89,12 @@ def load_registry() -> dict:
 
 def save_registry(reg: dict) -> None:
     p = registry_path()
+    if os.path.isfile(p):
+        try:
+            shutil.copyfile(p, p + ".bak")
+            os.chmod(p + ".bak", 0o600)
+        except OSError:
+            pass
     tmp = p + ".tmp"
     with open(tmp, "w") as f:
         json.dump(reg, f, indent=2, ensure_ascii=False)
@@ -466,17 +472,23 @@ def approve_skill(manifest: dict, install: bool = True) -> dict:
                 os.chmod(os.path.join(dp, n), 0o600)
     reg = load_registry()
     e = reg["capabilities"].setdefault(manifest["id"], {})
-    e.update({"status": "approved", "installed_path": target if install else None,
+    inst_path = target if install else None
+    inst_hash = _sha_tree(target) if install and os.path.isdir(target) else None
+    e.update({"status": "approved", "installed_path": inst_path,
+              "installed_sha256": inst_hash, "source_sha256": inst_hash or manifest.get("source_sha256"),
               "approved_at": _now(), "decision": "approved", "scope": manifest.get("scope", "global"),
-              "project": manifest.get("project")})
+              "project": os.path.abspath(manifest["project"]) if manifest.get("project") else None})
     if manifest.get("scope") == "project" and manifest.get("project"):
         projects = set(reg.get("projects") or [])
         projects.add(os.path.abspath(manifest["project"]))
         reg["projects"] = sorted(projects)
     reg["capabilities"][manifest["id"]] = e
     save_registry(reg)
-    _sync_policies_if_configured()
-    return {"id": manifest["id"], "status": "approved", "installed_path": target}
+    sync_state = _sync_policies_if_configured()
+    audit.log("admission-approve-skill", cap_id=manifest["id"], name=str(name), scope=str(manifest.get("scope")),
+              project=manifest.get("project"), installed_path=target, policy_sync=sync_state)
+    return {"id": manifest["id"], "status": "approved", "installed_path": target,
+            "installed_sha256": inst_hash, "policy_sync": sync_state}
 
 
 def approve_capability(cid: str, force: bool = False) -> dict:
@@ -488,18 +500,45 @@ def approve_capability(cid: str, force: bool = False) -> dict:
         raise ValueError("capability is not an approved-candidate; use force after review")
     e["status"] = "approved"
     e["approved_at"] = _now()
+    if e.get("kind") == "skill" and e.get("installed_path") and os.path.isdir(e["installed_path"]):
+        e["installed_sha256"] = _sha_tree(e["installed_path"])
     reg["capabilities"][cid] = e
     save_registry(reg)
-    _sync_policies_if_configured()
+    sync_state = _sync_policies_if_configured()
+    audit.log("admission-approve-capability", cap_id=cid, kind=e.get("kind"), force=force, policy_sync=sync_state)
     return e
 
 
-def _sync_policies_if_configured() -> None:
+def _sync_policies_if_configured() -> str:
+    """Sync policies after approval; fail loudly if config exists and sync fails.
+
+    Failing loudly is safe because the default skill.use/mcp.use/plugin.use policy
+    is deny, so an unsynced approved item stays blocked rather than leaking in.
+    """
+    if not os.path.isfile(config.primary_config_file()):
+        return "skipped-no-config"
     try:
-        if os.path.isfile(config.primary_config_file()):
-            sync_policies(yes=True)
-    except Exception:
-        pass
+        sync_policies(yes=True)
+    except Exception as e:
+        raise RuntimeError(f"approved in registry, but admission policy sync failed: {e}") from e
+    return "applied"
+
+
+def skill_integrity(e: dict) -> tuple[bool, str]:
+    """Verify installed skill bytes against the hash captured at approval."""
+    p = e.get("installed_path")
+    expected = e.get("installed_sha256") or (e.get("source_sha256") if e.get("decision") == "baseline-approved" else None)
+    if not p or not os.path.isdir(p):
+        return False, "installed-path-missing"
+    if not expected:
+        return False, "missing-approved-hash"
+    try:
+        cur = _sha_tree(p)
+    except OSError as err:
+        return False, f"hash-error:{err}"
+    if cur != expected:
+        return False, "hash-mismatch"
+    return True, "ok"
 
 
 def discover_projects() -> list[str]:
@@ -524,19 +563,46 @@ def discover_projects() -> list[str]:
     return sorted(found)
 
 
-def unapproved_project_skills(reg: dict | None = None) -> list[dict]:
+def unapproved_project_skills(reg: dict | None = None, projects: list[str] | None = None) -> list[dict]:
+    """Project skill directories not explicitly approved at that exact path/hash.
+
+    Matching only by skill name is unsafe: another project could reuse the name
+    or an approved directory could be modified after approval.
+    """
     reg = reg or load_registry()
-    approved = {_slug(e.get("name", "")) for e in reg.get("capabilities", {}).values()
-                if e.get("kind") == "skill" and e.get("status") == "approved"}
+    approved = [e for e in reg.get("capabilities", {}).values()
+                if e.get("kind") == "skill" and e.get("status") == "approved"]
     out: list[dict] = []
-    for proj in discover_projects():
+    for proj in (projects if projects is not None else discover_projects()):
         sdir = os.path.join(proj, ".opencode", "skills")
         if not os.path.isdir(sdir):
             continue
         for n in sorted(os.listdir(sdir)):
-            if _slug(n) in approved:
+            p = os.path.join(sdir, n)
+            if not os.path.isdir(p) and not os.path.islink(p):
                 continue
-            out.append({"name": n, "path": os.path.join(sdir, n), "project": proj})
+            rp = os.path.realpath(p)
+            candidates = [e for e in approved if _slug(str(e.get("name") or n)) == _slug(n)
+                          and e.get("installed_path") and os.path.realpath(e["installed_path"]) == rp]
+            # If name matches only via directory slug (custom SKILL.md name),
+            # still require the exact approved installed_path.
+            if not candidates:
+                candidates = [e for e in approved if e.get("installed_path")
+                              and os.path.realpath(e["installed_path"]) == rp]
+            reason = "not-approved"
+            ok = False
+            for e in candidates:
+                scope = e.get("scope") or "global"
+                if scope == "project" and e.get("project") and os.path.abspath(e["project"]) != os.path.abspath(proj):
+                    reason = "project-scope-mismatch"
+                    continue
+                integ_ok, why = skill_integrity(e)
+                if integ_ok:
+                    ok = True
+                    break
+                reason = why
+            if not ok:
+                out.append({"name": n, "path": p, "project": proj, "reason": reason})
     return out
 
 
@@ -559,7 +625,7 @@ def bootstrap_baseline() -> dict:
                 reg["capabilities"][cid] = {
                     "id": cid, "kind": "skill", "name": n, "scope": "global",
                     "status": "approved", "decision": "baseline-approved",
-                    "source_sha256": _sha_tree(path), "installed_path": path,
+                    "source_sha256": _sha_tree(path), "installed_sha256": _sha_tree(path), "installed_path": path,
                     "updated_at": _now(), "manifest": None,
                 }
                 added.append(cid)
@@ -597,7 +663,9 @@ def policy_list(reg: dict | None = None) -> list[dict]:
     plugin_paths = {os.path.abspath(config.plugin_runtime_dir())}
     for e in approved:
         if e.get("kind") == "skill" and e.get("name"):
-            skill_ids.add(_slug(e["name"]))
+            # Tampered/unverified skill files are not allowlisted for skill.use.
+            if e.get("installed_path") and skill_integrity(e)[0]:
+                skill_ids.add(_slug(e["name"]))
         elif e.get("kind") == "mcp" and e.get("name"):
             pol.append({"action": "mcp.use", "resource": e["name"], "effect": "allow"})
         elif e.get("kind") == "plugin" and e.get("name"):
@@ -619,14 +687,17 @@ def sync_policies(yes: bool = False) -> dict:
         bootstrap_baseline()
     pol = policy_list()
     new_text = jsonc.set_object_key(text, ["policies"], pol)
+    jsonc.loads(new_text)  # validate before touching user config
     out = {"status": "applied" if yes else "dry-run", "config_file": cfgp, "policies": len(pol), "policies_preview": pol}
     if yes:
-        backup.create_backup()
+        bdir = backup.create_backup(extra_paths=[registry_path()])
         tmp = cfgp + ".tokensaver.tmp"
         with open(tmp, "w") as f:
             f.write(new_text)
         os.chmod(tmp, 0o600)
         os.replace(tmp, cfgp)
+        out["backup_dir"] = bdir
+        audit.log("admission-sync-policies", config_file=cfgp, policies=len(pol), backup_dir=bdir)
     return out
 
 

@@ -114,8 +114,19 @@ def run() -> dict:
     try:
         r = subprocess.run(["systemctl", "--user", "is-active", "tokensaver-guard.timer"],
                            capture_output=True, text=True, timeout=5)
-        if r.returncode == 0 or os.path.isfile(os.path.expanduser("~/.config/systemd/user/tokensaver-guard.timer")):
-            _check(checks, "guard_timer", r.stdout.strip() == "active", r.stdout.strip(), critical=False)
+        from . import guard as guard_mod
+        s_unit, t_unit = guard_mod.unit_paths()
+        if r.returncode == 0 or os.path.isfile(t_unit):
+            detail: dict[str, Any] = {"active": r.stdout.strip(), "timer_file": t_unit}
+            ok_timer = r.stdout.strip() == "active"
+            if os.path.isfile(s_unit):
+                txt = open(s_unit, errors="ignore").read()
+                for line in txt.splitlines():
+                    if line.startswith("ExecStart="):
+                        exe = line.split("=", 1)[1].strip().split()[0]
+                        detail["exec"] = exe
+                        detail["exec_exists"] = os.path.isfile(exe) and os.access(exe, os.X_OK)
+            _check(checks, "guard_timer", ok_timer and detail.get("exec_exists", True), detail, critical=False)
     except Exception:
         pass
 
@@ -136,7 +147,13 @@ def run() -> dict:
                 _check(checks, "admission_policy_synced", synced, {"policy_count": len(present)}, critical=False)
             unapproved = admission.unapproved_project_skills(reg)
             _check(checks, "unapproved_project_skills", not unapproved,
-                   {"count": len(unapproved), "paths": [x["path"] for x in unapproved][:20]}, critical=False)
+                   {"count": len(unapproved), "items": [{"path": x["path"], "reason": x.get("reason")} for x in unapproved[:20]]},
+                   critical=False)
+            # Tampered installed skills should also disappear from skill.use allows.
+            blocked_tampered = [e.get("name") for e in reg.get("capabilities", {}).values()
+                                if e.get("kind") == "skill" and e.get("status") == "approved"
+                                and e.get("installed_path") and not admission.skill_integrity(e)[0]]
+            _check(checks, "approved_skill_integrity", not blocked_tampered, blocked_tampered, critical=False)
         except Exception as e:
             _check(checks, "admission_policies", False, str(e), critical=False)
 

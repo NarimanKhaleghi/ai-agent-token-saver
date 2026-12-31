@@ -14,6 +14,9 @@ context **without losing required quality**. This file is the authority for how 
 1. **AUDIT FIRST, READ-ONLY.** Start with `python3 -m tokensaver adopt --agent auto --json` (or `tokensaver adopt` if installed). Do **not** edit, delete, disable, move, install, or uninstall anything during scan/plan.
 2. **NO CHANGE WITHOUT EXPLICIT USER APPROVAL.** After showing the plan, ask the user to approve specific item IDs (or tiers). Never use `--all`/`--yes` on their behalf without an explicit "yes" in this conversation.
 3. **NEVER DELETE DIRECTLY.** Deletions/quarantines go through `apply-plan` archives with backups; rollback must remain available.
+   - Before any apply, verify that a private backup snapshot exists (tools create it and abort if backup fails).
+   - Snapshot rollback (`tokensaver rollback`, `./rollback.sh`, `scripts/rollback.py`) must always be previewed first without `--yes`; only pass `--yes` after explicit user confirmation for that restore.
+   - Never use `rollback-plan --force` when a user edit after apply caused `needs_confirmation` without showing the user that edit and getting explicit approval; `--force` still saves a safety copy first.
 4. **NEVER READ, PRINT, COPY OR TRANSMIT CREDENTIALS.** `auth.json`, `.env`, tokens, cookies and secrets are off-limits; do not paste private code or data to free/contributor models.
 5. **NO HALLUCINATED EVIDENCE.** Every claim about savings, counts, paths or changes must come from actual command output. If a command fails or data is unavailable, say so; label numbers `measured`, `estimated`, `synthetic`, or `vendor`.
 6. **UNKNOWN IS NOT UNUSED.** If usage data is unavailable, do not recommend deleting; mark `usage_unavailable` and suggest observation/quarantine only with explicit consent.
@@ -21,6 +24,7 @@ context **without losing required quality**. This file is the authority for how 
 8. **STOP ON ANY FAILURE.** If scan/apply/verify reports errors, stop and report the exact error; do not guess or continue blindly.
 9. **BUDGET.** Do not run paid model calls/benchmarks beyond small, user-approved bounds; never loop retries.
 10. **QUALITY FIRST.** If verification/benchmark shows regression, recommend/perform rollback; never trade required tests/security for token savings.
+11. **NO DIRECT SKILL INSTALL/EDIT/READ BYPASS.** Never create or edit skill directories/files directly and never read unapproved skill files via shell/read tools. Use `tokensaver admit` (`--scope project --project PATH` for project skills) plus explicit user approval; discover catalog skills with `tokensaver capabilities search/show`. Unapproved or hash-modified project skills are archived by the admission guard, and direct reads/edits are denied by runtime permission hooks where supported.
 
 ## If you were given only the repository URL
 
@@ -43,13 +47,13 @@ for item approvals, then use `approve-plan`/`apply-plan`/`verify-plan`/`rollback
 1. **Run read-only audit:**
    `python3 -m tokensaver adopt --agent auto --days 14 --tier 2 --json`
    Present a short, exact summary to the user:
-   - detected agent, support level (full/read-only), inventory counts;
+   - detected agent, support level (`full` for OpenCode, `file-level` for others, with optional `hooks_supported` for Claude Code/Codex), inventory counts;
    - usage availability and source;
    - proposed actions grouped by action (shorten_description, quarantine, review_unused, set_update_notify, advice);
    - for each actionable item: evidence, risk, consequence, estimated token effect, and whether it is auto-applicable.
-2. **Ask for consent.** Use the user's question/approval UI if available. Require item IDs. Explain that quarantined skills/MCPs are disabled until rollback, and non-writable adapters are advisory only.
+2. **Ask for consent.** Use the user's question/approval UI if available. Require item IDs. Explain that quarantined skills/MCPs are disabled until rollback; only explicitly approved item IDs are written; MCP edits and unknown formats on non-OpenCode adapters remain advisory.
 3. **Record approval:**
-   `python3 -m tokensaver approve-plan <plan.json> --items <id1,id2>`
+   `python3 -m tokensaver approve-plan <plan.json> --items <id1,id2>` (never `--all` unless the user explicitly approved every item AND you pass `--yes`)
    (Never approve items the user did not choose.)
 4. **Apply with backup:**
    `python3 -m tokensaver apply-plan <plan.json> --yes`

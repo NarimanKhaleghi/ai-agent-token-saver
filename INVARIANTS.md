@@ -11,13 +11,37 @@ tokens.
 - `cache` / cache hints (`CacheHint`, `cache_control`) and part order remain intact; L2 replacement depends
   only on original content bytes so it is stable across turns.
 - Images/media parts are never touched.
-- The current user task, acceptance criteria, recent protected turns (when >=2 user turns exist), the last
-  `protect_recent_results` tool results (default 6) and at least `protect_recent_tokens` recent tool-result
-  tokens (default 32k chars/4) are never rewritten by history CCR.
+- The current user task and user text are never rewritten by history CCR. The single newest tool result is
+  always protected; older tool results are protected only while both within `protect_recent_results`
+  (or turn bound) and the `protect_recent_tokens` character budget (~4 chars/token). Huge recent outputs
+  therefore cannot starve compaction of all older outputs.
 - L1 changes only the visible tool result, and only when a byte-exact original is saved and referenced.
 - L2 code pointerization is lossless redirection only: old tool results larger than `min_bytes` may be
   replaced by an exact pointer (`sha256`, bytes, lines, full exact file path) when `pointerize_code` is true.
   Plain `conservative` profile keeps it off; the original bytes are always retrievable and verified.
+
+## Backup, consent, reversibility and audit
+
+- Every state-changing apply creates a private backup snapshot and aborts before any write if backup creation
+  fails. Resulting JSONC is validated before replacing user config.
+- Writes require explicit confirmation: plans need per-item approval + `apply-plan --yes` (`--all` also needs
+  `--yes`); snapshot rollback is preview-only without `--yes`; guard restore is dry-run without `--yes`.
+- Rollback must never lose post-apply/post-backup user data:
+  - Snapshot rollback verifies manifest/entry hashes BEFORE touching anything, saves a pre-restore safety snapshot,
+    merges directories (never `rmtree`s extra user files) and never overwrites a directory with a file.
+  - `rollback-plan` refuses drifted files unless `--force` and always saves a `rollback-safety/` copy before
+    overwriting or removing; completed rollbacks are marked so re-runs are idempotent.
+  - Guard restore checks archived content hash and never overwrites an existing destination.
+- All mutations append structured events to private `logs/audit.jsonl` (`0600`) without file bodies or secrets.
+
+## Capability admission integrity
+
+- Approved skills are matched and allowlisted by exact installed path, scope/project and content hash
+  (`installed_sha256`), never by name alone. Tampering invalidates approval and is quarantined by guard.
+- Admission/policy sync errors after approval must fail loudly (never swallowed); runtime default policy
+  stays deny so an unsynced item stays blocked.
+- OpenCode `permission.hook("evaluate")` denial is final for unapproved skill file read/write/shell access
+  while approved hash-verified skill resources remain usable. Hook errors fail open.
 
 ## Content protection (never compacted or lossy-summarized)
 

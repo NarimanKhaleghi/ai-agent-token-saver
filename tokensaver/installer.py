@@ -8,7 +8,7 @@ import os
 import shutil
 from typing import Any
 
-from . import backup, config, jsonc, managed, profiles
+from . import audit, backup, config, jsonc, managed, profiles
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -90,6 +90,37 @@ def copy_runtime(profile: dict, repo_root: str = REPO_ROOT) -> dict:
     }
 
 
+def _runtime_extra_paths() -> list[str]:
+    return [config.plugin_runtime_dir(),
+            os.path.join(config.runtime_dir(), "instructions.md"),
+            os.path.join(config.runtime_dir(), "profiles")]
+
+
+def _read_bytes(p: str) -> bytes:
+    with open(p, "rb") as f:
+        return f.read()
+
+
+def _runtime_needs_update(profile: dict, repo_root: str) -> bool:
+    pairs = [
+        (os.path.join(repo_root, "plugin", "index.ts"), os.path.join(config.plugin_runtime_dir(), "index.ts")),
+        (os.path.join(repo_root, "plugin", "package.json"), os.path.join(config.plugin_runtime_dir(), "package.json")),
+        (os.path.join(repo_root, "instructions", "tokensaver.md"), os.path.join(config.runtime_dir(), "instructions.md")),
+    ]
+    for s, d in pairs:
+        if os.path.isfile(s):
+            if not os.path.isfile(d) or _read_bytes(s) != _read_bytes(d):
+                return True
+    pp = os.path.join(config.runtime_dir(), "profiles", f"{profile['name']}.json")
+    if not os.path.isfile(pp):
+        return True
+    try:
+        with open(pp) as f:
+            return json.load(f) != profile
+    except Exception:
+        return True
+
+
 def apply_profile(profile_name: str, local_profile: dict | None = None, yes: bool = False,
                   repo_root: str = REPO_ROOT, home: str | None = None) -> dict:
     """Install/switch the profile.  Without yes=True this is a dry-run returning the diff summary."""
@@ -101,7 +132,9 @@ def apply_profile(profile_name: str, local_profile: dict | None = None, yes: boo
     if cfg_file is None:
         cfg_file = config.primary_config_file()
     existed = os.path.isfile(cfg_file)
-    text = open(cfg_file).read() if existed else '{\n  "$schema": "https://opencode.ai/config.json"\n}\n'
+    with open(cfg_file) as _cf:
+        orig_text = _cf.read()
+    text = orig_text
 
     # revert previous managed entries first (ownership aware)
     state_path = config.state_file()
@@ -119,8 +152,19 @@ def apply_profile(profile_name: str, local_profile: dict | None = None, yes: boo
         text, profile, runtime["plugin_dir"], runtime["instructions_file"],
         runtime["skills_dir"] if os.path.isdir(pkg_skills) else None, cfg_file,
     )
-    if not changes and old_state.get("profile") == reg_name:
-        return {"status": "noop", "profile": reg_name, "config_file": cfg_file, "changes": []}
+    if new_text == orig_text and old_state.get("profile") == reg_name:
+        need_rt = _runtime_needs_update(profile, repo_root)
+        if not need_rt:
+            return {"status": "noop", "profile": reg_name, "config_file": cfg_file, "changes": [], "runtime_up_to_date": True}
+        if not yes:
+            return {"status": "dry-run", "profile": reg_name, "config_file": cfg_file, "changes": [],
+                    "runtime_only": True, "runtime_would_update": True}
+        bdir = backup.create_backup(home=home, extra_paths=_runtime_extra_paths())
+        copy_runtime(profile, repo_root=repo_root)
+        audit.log("apply-profile-runtime", profile=reg_name, backup_dir=bdir, config_changed=False)
+        return {"status": "applied", "profile": reg_name, "base_profile": profile_name,
+                "config_file": cfg_file, "changes": [], "runtime_only": True, "config_changed": False,
+                "backup_dir": bdir}
 
     result = {
         "status": "applied" if yes else "dry-run",
@@ -135,8 +179,9 @@ def apply_profile(profile_name: str, local_profile: dict | None = None, yes: boo
     if not yes:
         return result
 
-    # backup first (protected snapshot)
-    bdir = backup.create_backup(home=home)
+    # Validate before any snapshot/write; backup covers both config and current runtime files.
+    jsonc.loads(new_text)
+    bdir = backup.create_backup(home=home, extra_paths=_runtime_extra_paths())
     result["backup_dir"] = bdir
     copy_runtime(profile, repo_root=repo_root)
     st = {
@@ -156,6 +201,7 @@ def apply_profile(profile_name: str, local_profile: dict | None = None, yes: boo
     os.replace(tmp, cfg_file)
     managed.save_state(state_path, st)
     result.pop("new_text", None)
+    audit.log("apply-profile", profile=reg_name, config_file=cfg_file, backup_dir=bdir, changes=len(changes))
     return result
 
 
@@ -172,6 +218,7 @@ def uninstall(yes: bool = False, purge_data: bool = False, home: str | None = No
               "new_text": new_text if not yes else None}
     if not yes:
         return result
+    jsonc.loads(new_text)
     bdir = backup.create_backup(home=home)
     result["backup_dir"] = bdir
     tmp = cfg_file + ".tokensaver.tmp"

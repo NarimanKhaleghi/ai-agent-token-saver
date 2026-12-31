@@ -31,7 +31,7 @@ Most token savers either shrink a prompt blindly or require trusting a proxy/gat
 | **Measured, not guessed** | Usage comes from real local logs/DB when available; otherwise the plan says `usage_unavailable` and does not treat unknown as unused. |
 | **Quality gate** | Changes are verified; paired A/B results are reported honestly, including noisy/inconclusive runs. |
 | **No credential access** | `auth.json`, `.env`, tokens and secrets are never read, printed or copied. |
-| **Portable** | One CLI + a standard `SKILL.md`; adapters for OpenCode (full plugin/policy/MCP/L1), plus safe file-level skill/instruction optimization for Claude Code, Codex, OpenClaw, Hermes, ZCode, Zed and generic agents (backup + rollback). |
+| **Portable** | One CLI + a standard `SKILL.md`; OpenCode gets L1/L2, policies and a hard `permission.hook("evaluate")` Admission gate; Claude Code/Codex support consent-installed official hooks plus file-level optimization, and OpenClaw/Hermes/ZCode/Zed/generic get safe file-level skill/instruction optimization (all with backup + rollback). |
 | **Strong-model advice** | The Skill explicitly tells the agent to use its strongest model and highest reasoning for audit/planning, while daily work can stay cheap. |
 
 ---
@@ -46,10 +46,11 @@ full commands and raw methodology are in [`docs/RESULTS.md`](docs/RESULTS.md) an
 |---|---:|---:|---:|---|
 | **`log_canary`** (6,000-line synthetic log, full-dump required; paid `deepseek-v4.1-flash#low`; 3 paired runs) | observe total input: 57,884 / 58,275 / 57,835 | L1-only total input: 39,817 / 28,454 / 28,379 | **median -50.9%** (pairs: -31.2%, -51.2%, -50.9%) | exact answers 3/3; one outlier took 4 steps instead of 3 |
 | **L2 multi-turn** (3-turn session reading a 1,800-line file; canary requested in turn 3; 3 pairs) | turn-3 input 44.5–50.2k | turn-3 input 13.8–15.1k | **turn 3: -67% to -73%** | all 6 runs exact; end-to-end totals were noisy → **not promoted as default** |
+| **Long-turn L2 mechanism benchmark** (`scripts/bench_long_turn.ts`; 32 large code `read` outputs, 9 user turns, 7,456,539 B; deterministic, not a model A/B) | 7,456,539 B (~1,864,135 est tokens); `pointerize_code=false` gives 0% reduction | 261,914 B (~65,479 est tokens), 31 pointers | **-96.5% message bytes** | 31/31 byte-exact originals SHA-256 verified; newest result untouched; repeat output byte-identical; early canary recoverable via pointer (not in immediate context) |
 | **Concise/minimal-code rules** (2 paired runs, fixing a bug in `calc.py`; test file must stay unmodified) | output tokens mean 562; instructions 2,267 chars | output tokens mean 394.5; instructions 1,269 chars | **output -29.8%**; instructions **-44%** | 2/2 tests pass; small directional pilot |
 | **Real-repo 15-task suite** (5 read-only exact-answer tasks each in `opencode-hotkeys`, `research-os`, `tinyasr-obsidian-plugin`) | observe: 15/15, 211,104 total input | L1-only: 15/15, 218,078 total input | parity (no saving expected: small reads) | proves correctness/no regression; not a savings claim |
 | **Free helper isolation** | — | `system_chars=6481`, 3 tool schemas = 2,074 chars | — | when free quota hit HTTP 429, **no paid fallback** occurred |
-| **Unit/plugin/privacy gates** | — | **58 Python + 9 Bun tests** | — | privacy scan clean; CI green |
+| **Unit/plugin/privacy gates** | — | **71 Python + 11 Bun tests** | — | privacy scan clean; CI green |
 | **Fixed context cleanup (historical local measurement)** | old session 52,547 chars/request | fresh session 15,787–15,995 chars/request | **~-70% fixed prompt chars** | from local reports; re-measure with `tokensaver diagnostics` on your setup |
 
 ### What the tested scenarios actually are
@@ -145,10 +146,10 @@ python3 install.py --profile balanced --yes
 |---|---|---|
 | **Output discipline** | Always-on concise + minimal-code/planning rules; preserves exact code/errors/tests. | OpenCode profile instructions; guidance for other agents |
 | **Tool output (L1)** | Reversible compaction for large shell/execute/read/webfetch outputs; code/JSON/diff/YAML protected; exact original stored with SHA-256. | OpenCode plugin |
-| **History (L2)** | Deterministic pointer replacement for old large tool results (opt-in; cache tradeoffs documented), plus budget protection (last results/tokens) and lossless exact-pointer code history in balanced/l2 profiles; metrics report replaced/saved/pointerized counts. | OpenCode plugin |
+| **History (L2)** | Deterministic SHA-256 pointer replacement for old large tool results; protects the newest result and only budget-bounded recent results so large reads do not stall compaction; lossless code pointerization (`pointerize_code`) in balanced/l2/lab (off in conservative). | OpenCode plugin |
 | **Context & compaction** | `compaction` keep/buffer and `tool_output` limits; fixed-context audit; MCP/skill inventory. | OpenCode profiles |
 | **Skills** | Description vs body footprint, unused/duplicate review, lazy/on-demand loading, description shortening with explicit approval. | `tokensaver skills audit`, planner |
-| **MCP / capabilities** | Lazy capability catalog, ephemeral stdio MCP sessions, Admission Gate + policy allowlist. | `capabilities`, `admission` |
+| **MCP / capabilities / Admission** | Lazy capability catalog, ephemeral stdio MCP sessions, Admission Gate + `policies` allowlist + final `permission.hook("evaluate")` gate + hash integrity + 2-minute guard. | `capabilities`, `admission`, `guard` |
 | **Cost / cache visibility** | Catalog-price cost estimates with multipliers, cache hit/cost breakdown, fail-closed quota breaker. | `bench`, `diagnostics`, `models` |
 | **Verification** | Unit/integration tests, privacy scan, isolated-HOME benchmarks, paired A/B and rollback. | `tests/`, `bench`, `verify-plan` |
 
@@ -169,18 +170,28 @@ python3 install.py --profile balanced --yes
 | Agent | Detection | Usage evidence | Apply | Status |
 |---|---|---|---|---|
 | **OpenCode** | config + data dirs | local SQLite session/tool DB | full managed apply/rollback + policies | **Full (tested)** |
-| **Claude Code** | `~/.claude`, `CLAUDE_CONFIG_DIR`, `~/.claude.json` | JSONL transcripts when present | file-level skills/instruction block with backup/rollback; MCP edits advisory | Adapter + fixtures |
-| **Codex CLI** | `~/.codex`, `CODEX_HOME` | JSONL logs when present | file-level skills/instruction block with backup/rollback; MCP edits advisory | Adapter + fixtures |
-| **OpenClaw / Hermes / ZCode / Zed** | env/path discovery or `--root` | JSONL logs if present | file-level skills/instruction block (tested via fixtures); MCP advisory | Discovery + fixtures |
+| **Claude Code** | `~/.claude`, `CLAUDE_CONFIG_DIR`, `~/.claude.json` | JSONL transcripts when present | file-level skill/instruction writes + consent-installed `PreToolUse` admission and `PostToolUse` Bash L1 hooks (`updatedToolOutput`) | Command-protocol tests + fixture apply/rollback (live `claude` binary not run here) |
+| **Codex CLI** | `~/.codex`, `CODEX_HOME` | JSONL logs when present | file-level skill/instruction writes + consent-installed `PreToolUse` admission hook (`hooks.json`; Codex user hook-trust review required) | Command-protocol tests + fixture apply/rollback (live `codex` binary not run here) |
+| **OpenClaw / Hermes / ZCode / Zed** | env/path discovery or `--root` | JSONL logs if present | file-level skill/instruction writes with backup/rollback; MCP advisory | OpenClaw fixture apply/rollback; discovery fixtures |
 | **Generic** | `--root PATH` | unavailable unless logs found | file-level skills/instruction block with backup/rollback | Always available |
 
 **Honesty note:** every adapter supports safe **file-level** writes for approved skill description
-shortening/quarantine and inserting a marked concise-rules block into instruction files (all with backups and
-`rollback-plan`). Full plugin/L1/L2/MCP config/policy automation remains OpenCode-only; MCP edits and unknown
-config formats on other agents stay advisory/fail-closed. All adapters are read-only during scan/propose and
-require explicit item approval before any write.
+shortening and marked concise-rules instruction blocks (with backups and `rollback-plan`). Claude Code can
+also install consent-gated `PreToolUse`/`PostToolUse` hooks into `settings.json` (L1 for Bash `stdout` preserves
+`stderr` and the Bash output object shape); Codex can install a `PreToolUse` hook into `hooks.json` but requires
+its own user trust review in `/hooks` (never bypassed with `--dangerously-bypass-hook-trust`). Neither live
+`claude` nor `codex` CLI binaries were installed on the build machine, so hook verification for those two used
+exact `sh -c` command execution against official hook schemas, plus planner apply/verify/rollback tests.
+OpenCode's permission Admission hook WAS tested against a real isolated OpenCode server (overriding static
+`permissions: allow *` for unapproved skill files while allowing approved hash-verified skills and clean
+`tokensaver admit` commands). Shell obfuscation is not an OS sandbox; MCP edits on non-OpenCode adapters stay
+advisory/fail-closed. All scan/propose operations are read-only and require explicit item approval to write.
 
----
+**Admission & project skills on OpenCode:** `tokensaver admit skill <src> --scope project --project <dir> --yes`
+installs into the project with integrity hash (`installed_sha256`), syncs the `policies` allowlist, and approves
+only that exact path+hash. Guard (2-minute timer via `tokensaver guard --install-timer --yes`) and
+`permission.hook("evaluate")` block unapproved or tampered skills; approved hashes are verified before keeping
+their `skill.use` allow.
 
 ## Real measured results (not inflated claims)
 
@@ -198,7 +209,7 @@ All numbers below are from paired isolated runs; full methodology and raw report
   211,104 vs 218,078 total input (small QA reads do not trigger L1; parity check, not a savings claim).
 - **Helper context:** `system_chars=6481`, 3 tool schemas (2074 chars), free bypass + privacy gate tested; when
   the free tier hit its limit (HTTP 429), the system **did not fall back to a paid model**.
-- **Quality gates:** 58 Python unit tests + 9 Bun plugin tests pass; privacy scan clean; CI green.
+- **Quality gates:** 71 Python unit tests + 11 Bun plugin tests pass; deterministic `scripts/bench_long_turn.ts` gates pass in CI; privacy scan clean.
 
 What we do **not** claim: a universal percentage, quality preservation on every task, or that synthetic log
 results equal real-repo savings. Vendor claims (RTK, Headroom, Caveman/Ponytail papers) are labelled as such;
@@ -272,11 +283,25 @@ Existing OpenCode lifecycle commands: `status`, `quota`, `audit`, `diagnostics`,
 
 ## Rollback and safety
 
-- Every apply creates backups/quarantine under the private AI Agent Token Saver data dir; `apply-plan` and
-  `rollback-plan` are symmetric.
-- `./rollback.sh` / `scripts/rollback.py` handles full OpenCode snapshot restore.
+- **Backups before any write, or nothing is written:** `apply_profile`, `apply-plan` and `sync-policies` create
+  private `0700/0600` snapshots (`manifest.json` + `manifest.json.sha256` + per-file/tree hashes) covering config,
+  runtime plugin/instructions/profiles and the Admission registry. Resulting JSONC is validated before replacement.
+- **Explicit consent on every write:** scan/propose are read-only; `apply-plan` needs `--yes` and approved item IDs;
+  `approve-plan --all` additionally requires `--yes`; **`tokensaver rollback`, `./rollback.sh` and
+  `scripts/rollback.py` are preview-only unless `--yes` is passed.**
+- **Rollback cannot silently lose your data:**
+  - Snapshot rollback verifies every hash before touching anything, saves a pre-restore safety snapshot (which can
+    itself be rolled back), **merges directories without `rmtree`** so files added after backup survive, and refuses
+    overwriting directories with files or following symlinked target subdirectories.
+  - `rollback-plan --yes` refuses to overwrite files modified after apply (`needs_confirmation`) unless you pass
+    `--force` — and even then copies the current version into `rollback-safety/` first. Re-running rollback is idempotent.
+  - Guard archives are indexed with hashes (`moves.jsonl`) and restorable via `tokensaver guard --restore <path> --yes`,
+    which refuses destination overwrite and checksum mismatches.
+- **Audit log without secrets:** append-only `<data>/logs/audit.jsonl` (`0600`) records apply/rollback/backup/approval
+  events with content/secret fields stripped, plus `guard.log`, systemd journal and hash-only admission-denial logs.
 - Invalid/unapproved plans, unknown adapters and unsupported actions fail closed (no writes).
-- No hidden paid fallback; no region bypass; no automatic training/privacy opt-in.
+- No hidden paid fallback; no region bypass; no automatic training/privacy opt-in. Full details:
+  [`docs/ROLLBACK.md`](docs/ROLLBACK.md).
 
 See [`SECURITY.md`](SECURITY.md), [`INVARIANTS.md`](INVARIANTS.md), [`docs/ADMISSION_GATE.md`](docs/ADMISSION_GATE.md),
 [`docs/ROLLBACK.md`](docs/ROLLBACK.md).
@@ -297,8 +322,10 @@ round-trip. Architecture and decisions: [`ARCHITECTURE.md`](ARCHITECTURE.md), [`
 
 ## Limitations / intentionally disabled
 
-- OpenCode has full plugin/policy/MCP/L1 automation; all other adapters support safe file-level skill and
-  instruction-block apply with backups/rollback, while MCP config edits stay advisory until format-tested.
+- OpenCode has full plugin/policy/MCP/L1 + permission-gate automation; Claude Code supports consent-installed
+  PreToolUse/PostToolUse hooks plus file-level apply, Codex supports a consent-installed PreToolUse hook (user trust
+  review required) plus file-level apply, and other adapters support file-level apply with backups/rollback. MCP
+  config edits on non-OpenCode adapters stay advisory until format-tested.
 - `warming` and changes to `compaction.background`/compaction model are not enabled without provider TTL and
   paired evidence.
 - External gateways/tools (RTK, Headroom, DCP, OmniRoute, SuperCompress, etc.) are not enabled live; prior

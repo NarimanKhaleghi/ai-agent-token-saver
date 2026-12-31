@@ -25,6 +25,10 @@
       "protect_recent_results": 6,
       "protect_recent_tokens": 32000,
       "pointerize_code": true
+    },
+    "admission_guard": {
+      "enabled": true,
+      "block_direct_shell": true
     }
   },
   "config": {

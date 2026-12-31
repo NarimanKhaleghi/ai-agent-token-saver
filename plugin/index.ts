@@ -40,6 +40,10 @@ interface Profile {
       max_summary_bytes: number
       store_retention_hours: number
     }
+    admission_guard?: {
+      enabled?: boolean
+      block_direct_shell?: boolean
+    }
   }
 }
 
@@ -312,6 +316,173 @@ function summarize(content: string, opts: typeof DEFAULTS, tool: string, file: s
   return out
 }
 
+function isUnderPath(absNorm: string, rootAbs: string): boolean {
+  const r = rootAbs.replace(/\\/g, "/").replace(/\/+$/, "")
+  return absNorm === r || absNorm.startsWith(r + "/")
+}
+
+function expandAndResolve(raw: string, cwd: string): string {
+  let s = String(raw ?? "").trim()
+  if (s.startsWith("~/")) s = path.join(os.homedir(), s.slice(2))
+  return path.resolve(cwd, s).replace(/\\/g, "/")
+}
+
+function realpathSafe(p: string): string {
+  try { return fs.realpathSync(p).replace(/\\/g, "/") } catch { return path.resolve(p).replace(/\\/g, "/") }
+}
+
+function shaTreeDir(root: string): string | null {
+  try {
+    const h = crypto.createHash("sha256")
+    const skip = new Set([".git", "node_modules", "__pycache__"])
+    // Match tokensaver.admission._sha_tree: per directory, sorted files hashed
+    // first, then non-symlink sorted subdirectories (os.walk top-down).
+    const cmp = (a: string, b: string) => Buffer.from(a, "utf8").compare(Buffer.from(b, "utf8"))
+    const walk = (dir: string) => {
+      const names = fs.readdirSync(dir).sort(cmp)
+      const dirs: string[] = []
+      const files: string[] = []
+      for (const n of names) {
+        const p = path.join(dir, n)
+        let isDir = false
+        try { isDir = fs.statSync(p).isDirectory() } catch { isDir = false }
+        if (isDir) dirs.push(n); else files.push(n)
+      }
+      for (const n of files) {
+        const p = path.join(dir, n)
+        const rel = path.relative(root, p)
+        if (fs.lstatSync(p).isSymbolicLink()) {
+          h.update(Buffer.from(rel + "->" + fs.readlinkSync(p), "utf8"))
+        } else if (fs.statSync(p).isFile()) {
+          h.update(Buffer.from(rel + "\0", "utf8"))
+          h.update(fs.readFileSync(p))
+        }
+      }
+      for (const n of dirs) {
+        if (skip.has(n)) continue
+        const p = path.join(dir, n)
+        if (fs.lstatSync(p).isSymbolicLink()) continue
+        walk(p)
+      }
+    }
+    walk(root)
+    return h.digest("hex")
+  } catch {
+    return null
+  }
+}
+
+function skillPathSignals(raw: string, cwd: string, opencodeSkillsDir: string): boolean {
+  const cleanRaw = String(raw ?? "").replace(/\\/g, "/")
+  const abs = expandAndResolve(raw, cwd)
+  for (const s of [cleanRaw, abs]) {
+    if (
+      s.includes("/.opencode/skills/") || s.endsWith("/.opencode/skills") || s.startsWith(".opencode/skills/") || s === ".opencode/skills" ||
+      s.includes("/.agents/skills/") || s.endsWith("/.agents/skills") || s.startsWith(".agents/skills/") || s === ".agents/skills" ||
+      s.includes("/.claude/skills/") || s.endsWith("/.claude/skills") || s.startsWith(".claude/skills/") || s === ".claude/skills"
+    ) return true
+  }
+  return isUnderPath(abs, opencodeSkillsDir) || isUnderPath(realpathSafe(expandAndResolve(raw, cwd)), realpathSafe(opencodeSkillsDir))
+}
+
+function approvedSkillContains(rawOrAbs: string, cwd: string, dataRoot: string): boolean {
+  const targetReal = realpathSafe(expandAndResolve(rawOrAbs, cwd))
+  let reg: AnyRecord = {}
+  try {
+    reg = JSON.parse(fs.readFileSync(path.join(dataRoot, "admission", "registry.json"), "utf8"))
+  } catch {
+    return false
+  }
+  const caps = reg.capabilities && typeof reg.capabilities === "object" ? Object.values(reg.capabilities) as AnyRecord[] : []
+  for (const e of caps) {
+    if (!e || e.kind !== "skill" || e.status !== "approved" || !e.installed_path) continue
+    const inst = String(e.installed_path)
+    const instReal = realpathSafe(inst)
+    if (targetReal !== instReal && !targetReal.startsWith(instReal + "/")) continue
+    const expected = e.installed_sha256 || (e.decision === "baseline-approved" ? e.source_sha256 : null)
+    if (expected && shaTreeDir(inst) === expected) return true
+  }
+  return false
+}
+
+function cleanTokensaverCommand(cmd: string): boolean {
+  const s = String(cmd ?? "").trim()
+  if (!s || /[;&|`$<>\\]/.test(s)) return false
+  return /^(?:python3?(?:\.\d+)?\s+-m\s+tokensaver|tokensaver)\s+(admit|admission|capabilities|guard)\b/.test(s) ||
+    /^\/[^\s'"]+\/bin\/tokensaver\s+(admit|admission|capabilities|guard)\b/.test(s)
+}
+
+function admissionPermissionReason(ev: AnyRecord, cwd: string, blockShell = true): string | null {
+  const action = String(ev?.action ?? "")
+  const resources = Array.isArray(ev?.resources) ? ev.resources.map((x: any) => String(x)) : []
+  if (!resources.length) return null
+  const xdgCfg = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config")
+  const opencodeSkillsDir = process.env.OPENCODE_CONFIG_DIR
+    ? path.join(process.env.OPENCODE_CONFIG_DIR, "skills")
+    : path.join(xdgCfg, "opencode", "skills")
+  const dDir = dataDir()
+  const admissionDir = path.join(dDir, "admission").replace(/\\/g, "/")
+
+  if (action === "read") {
+    for (const r of resources) {
+      const abs = expandAndResolve(r, cwd)
+      if (skillPathSignals(r, cwd, opencodeSkillsDir) && !approvedSkillContains(r, cwd, dDir)) {
+        return "Direct reading of unapproved skill files is blocked. Use the gated skill tool for approved skills, or 'tokensaver capabilities show' for catalog skills."
+      }
+      if ((isUnderPath(abs, dDir) && (abs.includes("/quarantine/") || abs.includes("/guard-archive/"))) ||
+          isUnderPath(abs, path.join(dDir, "guard-archive"))) {
+        return "Reading quarantined/archived skills directly bypasses Admission. Run 'tokensaver admit' with explicit user approval."
+      }
+    }
+    return null
+  }
+  if (action === "edit") {
+    for (const r of resources) {
+      const abs = expandAndResolve(r, cwd)
+      if (skillPathSignals(r, cwd, opencodeSkillsDir)) {
+        return "Direct skill-file edits/writes are blocked (approved skills are hash-protected). Use 'tokensaver admit' with explicit user approval."
+      }
+      if (isUnderPath(abs, admissionDir) || abs === path.join(dDir, "tombstones.json") || isUnderPath(abs, path.join(dDir, "guard-archive"))) {
+        return "Protected Admission/guard state files cannot be modified by agent file tools."
+      }
+    }
+    return null
+  }
+  if (action === "shell") {
+    if (!blockShell) return null
+    for (const r of resources) {
+      const raw = r.replace(/\\/g, "/")
+      const mentionsState = raw.includes(admissionDir) || raw.includes("admission/registry.json") || raw.includes("tombstones.json")
+      if (mentionsState && !cleanTokensaverCommand(r)) {
+        return "Shell access to protected Admission/guard state files is blocked; use official tokensaver commands."
+      }
+      const mentionsSkillRoot = raw.includes(".opencode/skills") || raw.includes(".agents/skills") ||
+        raw.includes(".claude/skills") || raw.includes(opencodeSkillsDir.replace(/\\/g, "/"))
+      if (!mentionsSkillRoot) continue
+      if (cleanTokensaverCommand(r)) continue
+      const rawTokens = r.match(/(?:[^\s"'`]+|"[^"]*"|'[^']*')/g) || []
+      const pathTokens = rawTokens.map((t) => {
+        let x = t.replace(/^["']|["']$/g, "").replace(/[;&|]+$/g, "")
+        x = x.replace(/^[A-Za-z_][A-Za-z0-9_]*=/, "")
+        return x
+      }).filter(Boolean)
+      const skillTokens = pathTokens.filter((t) => skillPathSignals(t, cwd, opencodeSkillsDir))
+      for (const t of skillTokens) {
+        if (!approvedSkillContains(t, cwd, dDir)) {
+          return "Shell access to unapproved skill paths is blocked. Use the gated skill tool, 'tokensaver capabilities show', or run a standalone 'tokensaver admit' command without shell chaining."
+        }
+      }
+      // Even for approved skill directories, never allow shell mutation of skill files.
+      const mutates = /[<>]/.test(raw) || /(?:^|\s)(?:rm|rmdir|mv|shred|chmod|chown|tee|truncate|dd|mkdir|touch|cp|rsync|ln)(?:\s|$)/.test(raw)
+      if (mutates) {
+        return "Shell commands that create or modify files inside skill directories are blocked; use 'tokensaver admit' with user approval."
+      }
+    }
+    return null
+  }
+  return null
+}
+
 function pointerSummary(content: string, opts: { max_summary_bytes: number }, file: string, hash: string): string {
   const lines = content.split(/\r?\n/)
   const bytes = Buffer.byteLength(content, "utf8")
@@ -373,7 +544,7 @@ export default Plugin.define({
     let lastCleanup = Date.now()
 
     const sessionModel = new Map<string, AnyRecord>()
-    const counters = { requests: 0, shaped: 0, ccr: 0, errors: 0, savedChars: 0 }
+    const counters = { requests: 0, shaped: 0, ccr: 0, errors: 0, savedChars: 0, admissionDenied: 0 }
 
     const logError = (where: string, err: unknown) => {
       counters.errors++
@@ -391,6 +562,50 @@ export default Plugin.define({
         }
         fs.appendFileSync(metricsFile, JSON.stringify(rec) + "\n", { mode: 0o600 })
       } catch {}
+    }
+
+    // ---------- permission hook: hard Admission enforcement ----------
+    // OpenCode runs "permission"/"evaluate" hooks after static rules; setting
+    // event.effect = "deny" is final (no prompt can override it). Fail-open on
+    // internal exceptions per plugin invariant.
+    const ag = profile.plugin.admission_guard ?? {}
+    if (ag.enabled !== false && typeof (ctx as AnyRecord).permission?.hook === "function") {
+      const fallbackCwd = String((ctx as AnyRecord).location?.directory || process.cwd())
+      await (ctx as AnyRecord).permission.hook("evaluate", async (ev: AnyRecord) => {
+        try {
+          let cwd = fallbackCwd
+          try {
+            const res = Array.isArray(ev?.resources) ? ev.resources : []
+            const hasRelative = res.some((r: any) => typeof r === "string" && r && !r.startsWith("/") && !r.startsWith("~/") && !r.startsWith("skill:"))
+            if (hasRelative && ev.sessionID && typeof (ctx as AnyRecord).session?.get === "function") {
+              const info = await (ctx as AnyRecord).session.get({ sessionID: ev.sessionID })
+              const d = info?.directory || info?.location?.directory || info?.cwd
+              if (typeof d === "string" && d) cwd = d
+            }
+          } catch {}
+          const reason = admissionPermissionReason(ev, cwd, ag.block_direct_shell !== false)
+          if (reason) {
+            counters.admissionDenied++
+            ev.effect = "deny"
+            ev.message = reason
+            try {
+              const f = path.join(metricsDir, "admission_denials.jsonl")
+              const rec = JSON.stringify({
+                ts: new Date().toISOString(),
+                sid: ev.sessionID ? sha256(String(ev.sessionID)).slice(0, 10) : null,
+                agent: ev.agent,
+                action: ev.action,
+                resource_count: Array.isArray(ev.resources) ? ev.resources.length : 0,
+                reason: reason.slice(0, 120),
+              }) + "\n"
+              fs.appendFileSync(f, rec, { mode: 0o600 })
+              try { fs.chmodSync(f, 0o600) } catch {}
+            } catch {}
+          }
+        } catch (e) {
+          logError("permission.gate", e)
+        }
+      })
     }
 
     // ---------- context hook: metrics + L2 history CCR ----------
@@ -492,6 +707,7 @@ export default Plugin.define({
               }
             }
           }
+          const budgetChars = protectTokens * 4
           let seenResults = 0
           let seenChars = 0
           outer: for (let mi = messages.length - 1; mi >= 0; mi--) {
@@ -503,12 +719,17 @@ export default Plugin.define({
               if (!part || part.type !== "tool-result" || !res || res.type !== "text" || typeof res.value !== "string") continue
               const val = res.value
               const bytes = Buffer.byteLength(val, "utf8")
+              const isLastResult = seenResults === 0
               const insideCount = seenResults < protectRecent
-              const insideTokenBudget = seenChars < protectTokens * 4
-              if (mi >= protectFrom || insideCount || insideTokenBudget) protectKeys.add(`${mi}:${pi}`)
+              // Always protect the newest tool result. Older results are protected
+              // only when BOTH within the result-count cap (or recent turn bound)
+              // and the token budget can still hold them (when budget > 0).
+              const withinBudget = budgetChars <= 0 || (seenChars + bytes <= budgetChars)
+              const protectedByRule = isLastResult || (withinBudget && (mi >= protectFrom || insideCount))
+              if (protectedByRule) protectKeys.add(`${mi}:${pi}`)
               seenResults++
               seenChars += bytes
-              if (seenResults >= protectRecent && seenChars >= protectTokens * 4) break outer
+              if (seenResults > protectRecent && (budgetChars <= 0 || seenChars > budgetChars)) break outer
             }
           }
           const next = messages.slice()
@@ -586,6 +807,7 @@ export default Plugin.define({
           l2_protected_skipped: l2ProtectedSkipped,
           l1_shaped_total: counters.shaped,
           l1_saved_chars_total: counters.savedChars,
+          admission_denied_total: counters.admissionDenied,
           privacy_redactions: privacyRedactions,
           privacy_blocked: privacyBlocked,
         })

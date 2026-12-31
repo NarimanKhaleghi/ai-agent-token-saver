@@ -30,6 +30,8 @@ jobs:
           cd plugin
           npm install --no-audit --no-fund --omit=optional @opencode/plugin@2.7.0
           bun test ../tests/plugin_probe.test.ts
+      - name: Long-turn deterministic L2 benchmark gates
+        run: bun scripts/bench_long_turn.ts > "$RUNNER_TEMP/long_turn_bench.json" && tail -n 5 "$RUNNER_TEMP/long_turn_bench.json"
       - name: Dry-run install on a disposable HOME
         run: |
           export HOME="$RUNNER_TEMP/iso-home"

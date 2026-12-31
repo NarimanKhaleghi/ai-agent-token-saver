@@ -2,15 +2,16 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import os
 import shutil
 import tempfile
 from typing import Any
 
-from . import config, consent, jsonc, planner
+from . import audit, backup as backup_mod, config, consent, jsonc, planner
 
-SUPPORTED = {"shorten_description", "quarantine", "set_update_notify", "add_instruction_block"}
+SUPPORTED = {"shorten_description", "quarantine", "set_update_notify", "add_instruction_block", "install_hooks"}
 
 
 def _now() -> str:
@@ -28,6 +29,28 @@ def _backup_file(plan: dict, path: str) -> str:
     os.makedirs(d, mode=0o700, exist_ok=True)
     h = __import__("hashlib").sha256(path.encode()).hexdigest()[:12]
     dst = os.path.join(d, f"{h}-{os.path.basename(path)}")
+    shutil.copy2(path, dst)
+    os.chmod(dst, 0o600)
+    return dst
+
+
+def _str_sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _file_sha(path: str | None) -> str | None:
+    if not path or not os.path.isfile(path):
+        return None
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+
+
+def _safety_copy(plan: dict, path: str) -> str | None:
+    if not path or not os.path.isfile(path):
+        return None
+    d = os.path.join(_plan_dir(plan), "rollback-safety")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S%f")
+    dst = os.path.join(d, f"{stamp}-{os.getpid()}-{os.path.basename(path)}")
     shutil.copy2(path, dst)
     os.chmod(dst, 0o600)
     return dst
@@ -102,6 +125,29 @@ def apply_plan(plan_path: str, yes: bool = False) -> dict:
     if not approved:
         out["errors"].append("no approved actionable items; run approve-plan first")
         return out
+    safety_bdir = None
+    if yes:
+        pre_targets: list[str] = []
+        for it in approved:
+            det = it.get("details") or {}
+            if it["kind"] == "skill" and it["action"] != "quarantine":
+                sp = _skill_md_from_item(it)
+                if os.path.isfile(sp):
+                    pre_targets.append(sp)
+            elif it["action"] in ("add_instruction_block", "install_hooks"):
+                t = det.get("target") or it.get("path")
+                if t and os.path.isfile(t):
+                    pre_targets.append(t)
+            elif it["action"] == "set_update_notify" and it.get("path") and os.path.isfile(it["path"]):
+                pre_targets.append(it["path"])
+        try:
+            safety_bdir = backup_mod.create_backup(extra_paths=pre_targets)
+        except Exception as e:
+            out["errors"].append(f"pre-apply safety backup failed; nothing was applied: {e}")
+            audit.log("apply-plan-abort", plan_id=plan["plan_id"], error=str(e))
+            return out
+        out["safety_backup_dir"] = safety_bdir
+
     for it in approved:
         if not it.get("applicable"):
             out["errors"].append(f"{it['id']}: adapter is not writable/applicable in this environment")
@@ -114,10 +160,10 @@ def apply_plan(plan_path: str, yes: bool = False) -> dict:
             if not _path_allowed(plan, os.path.dirname(sp)):
                 out["errors"].append(f"{it['id']}: path outside approved plan roots: {sp}")
                 continue
-        elif it["action"] == "add_instruction_block":
+        elif it["action"] in ("add_instruction_block", "install_hooks"):
             target = (it.get("details") or {}).get("target") or it.get("path")
             if not target or not _path_allowed(plan, target):
-                out["errors"].append(f"{it['id']}: instruction path outside approved plan roots")
+                out["errors"].append(f"{it['id']}: target path outside approved plan roots")
                 continue
         if not yes:
             out["changes"].append({"item": it["id"], "action": it["action"], "would_apply": True})
@@ -133,7 +179,7 @@ def apply_plan(plan_path: str, yes: bool = False) -> dict:
                 backup = _backup_file(plan, sp)
                 _atomic_write(sp, _shorten_description_content(old, proposed))
                 out["changes"].append({"item": it["id"], "action": "shorten_description", "path": sp,
-                                       "backup": backup, "applied_at": _now()})
+                                       "backup": backup, "applied_sha256": _file_sha(sp), "applied_at": _now()})
             elif it["action"] == "quarantine":
                 sp = _skill_md_from_item(it)
                 skill_dir = os.path.dirname(sp)
@@ -160,7 +206,45 @@ def apply_plan(plan_path: str, yes: bool = False) -> dict:
                 new = (old.rstrip() + "\n\n" if old.strip() else "") + block + "\n"
                 _atomic_write(target, new)
                 out["changes"].append({"item": it["id"], "action": "add_instruction_block", "path": target,
-                                       "backup": backup, "created": not existed, "applied_at": _now()})
+                                       "backup": backup, "created": not existed, "applied_sha256": _file_sha(target),
+                                       "applied_at": _now()})
+            elif it["action"] == "install_hooks":
+                target = (it.get("details") or {}).get("target") or it.get("path")
+                frag = (it.get("details") or {}).get("hooks") or {}
+                if not target or not isinstance(frag, dict) or not frag:
+                    raise ValueError("invalid hooks details")
+                existed = os.path.isfile(target)
+                old = open(target, errors="ignore").read() if existed else "{}"
+                data = jsonc.loads(old) or {}
+                if not isinstance(data, dict):
+                    raise ValueError("hooks settings file is not an object")
+                backup = _backup_file(plan, target) if existed else None
+                hooks_obj = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
+                new_hooks = json.loads(json.dumps(hooks_obj))
+                for ev, groups in frag.items():
+                    if not isinstance(groups, list) or not groups:
+                        continue
+                    cur_groups = list(new_hooks.get(ev) or [])
+                    for g in groups:
+                        cmds = {h.get("command") for h in (g.get("hooks") or []) if isinstance(h, dict)}
+                        already = any(cmds & {h.get("command") for h in (cg.get("hooks") or []) if isinstance(h, dict)}
+                                      for cg in cur_groups if isinstance(cg, dict))
+                        if not already and g not in cur_groups:
+                            cur_groups.append(g)
+                    new_hooks[ev] = cur_groups
+                new_text = jsonc.set_object_key(old, ["hooks"], new_hooks)
+                parsed = jsonc.loads(new_text)
+                for ev in frag:
+                    found_cmds = {h.get("command") for cg in (parsed.get("hooks", {}).get(ev) or [])
+                                  if isinstance(cg, dict) for h in (cg.get("hooks") or []) if isinstance(h, dict)}
+                    expected_cmds = {h["command"] for g in frag[ev] for h in g["hooks"]}
+                    if not expected_cmds.issubset(found_cmds):
+                        raise ValueError(f"hook verification failed for {ev} before write")
+                _ensure_parents(target)
+                _atomic_write(target, new_text)
+                out["changes"].append({"item": it["id"], "action": "install_hooks", "path": target,
+                                       "backup": backup, "created": not existed, "events": list(frag.keys()),
+                                       "applied_sha256": _file_sha(target), "applied_at": _now()})
             elif it["action"] == "set_update_notify":
                 cfg_path = it.get("path") or config.primary_config_file()
                 with open(cfg_path) as f:
@@ -170,62 +254,108 @@ def apply_plan(plan_path: str, yes: bool = False) -> dict:
                 backup = _backup_file(plan, cfg_path)
                 _atomic_write(cfg_path, new)
                 out["changes"].append({"item": it["id"], "action": "set_update_notify", "path": cfg_path,
-                                       "backup": backup, "applied_at": _now()})
+                                       "backup": backup, "applied_sha256": _file_sha(cfg_path), "applied_at": _now()})
         except Exception as e:
             out["errors"].append(f"{it['id']}: {type(e).__name__}: {str(e)[:200]}")
     if yes:
         plan.setdefault("applied", []).extend(out["changes"])
         plan["applied_at"] = _now()
+        if safety_bdir:
+            plan.setdefault("apply_safety_backups", []).append(safety_bdir)
         planner.save_plan(plan)
+        audit.log("apply-plan", plan_id=plan["plan_id"], applied=len(out["changes"]),
+                  errors=len(out["errors"]), safety_backup=safety_bdir)
     return out
 
 
-def rollback_plan(plan_path: str, yes: bool = False) -> dict:
+def rollback_plan(plan_path: str, yes: bool = False, force: bool = False) -> dict:
+    """Rollback applied items without ever losing post-apply user edits.
+
+    - Dry-run unless yes=True.
+    - Before overwriting/removing any file during an actual rollback, the current
+      version is copied into rollback-safety/ (recoverable even with force=True).
+    - If the file changed since apply and force=False, it is left untouched and
+      reported under needs_confirmation.
+    - Successfully rolled-back items are marked in plan["applied"] so re-running
+      rollback is idempotent.
+    """
     plan = planner.load_plan(plan_path)
-    out: dict[str, Any] = {"plan_id": plan["plan_id"], "dry_run": not yes, "restored": [], "errors": []}
-    applied = plan.get("applied") or []
-    if not applied:
+    out: dict[str, Any] = {"plan_id": plan["plan_id"], "dry_run": not yes, "restored": [], "errors": [],
+                           "needs_confirmation": []}
+    applied_all = plan.get("applied") or []
+    pending = [ch for ch in applied_all if not ch.get("rolled_back")]
+    if not applied_all:
         out["errors"].append("no applied changes recorded in plan")
         return out
-    for ch in reversed(applied):
+    if not pending:
+        out["note"] = "all applied items were already rolled back (nothing to do)"
+        return out
+
+    file_actions = ("shorten_description", "add_instruction_block", "install_hooks", "set_update_notify")
+    for ch in reversed(pending):
+        action = ch.get("action")
         if not yes:
-            out["restored"].append({"item": ch.get("item"), "would_restore": True, "action": ch.get("action")})
+            entry: dict[str, Any] = {"item": ch.get("item"), "would_restore": True, "action": action}
+            if action in file_actions:
+                cur = _file_sha(ch.get("path"))
+                ap_sha = ch.get("applied_sha256")
+                entry["drift"] = bool(ap_sha and cur and cur != ap_sha)
+            out["restored"].append(entry)
             continue
         try:
-            if ch.get("action") == "quarantine":
+            if action == "quarantine":
                 src = ch.get("quarantine_path")
                 dst = ch.get("original_path")
                 if not src or not dst or not os.path.exists(src):
                     raise FileNotFoundError("quarantine archive missing")
                 if os.path.exists(dst):
-                    raise FileExistsError(f"destination exists: {dst}")
+                    raise FileExistsError(f"destination exists (left untouched): {dst}")
                 os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
                 shutil.move(src, dst)
+                ch["rolled_back"] = True
                 out["restored"].append(ch.get("item"))
-            elif ch.get("action") in ("shorten_description", "set_update_notify"):
-                backup = ch.get("backup")
+                out.setdefault("restore_details", []).append({"item": ch.get("item"), "action": action, "restored_to": dst})
+            elif action in file_actions:
                 path = ch.get("path")
-                if not backup or not path or not os.path.isfile(backup):
-                    raise FileNotFoundError("backup file missing")
-                _atomic_write(path, open(backup, errors="ignore").read())
-                out["restored"].append(ch.get("item"))
-            elif ch.get("action") == "add_instruction_block":
-                path = ch.get("path")
-                if not path or not os.path.isfile(path):
-                    raise FileNotFoundError("instruction file missing")
-                if ch.get("created"):
+                ap_sha = ch.get("applied_sha256")
+                cur_sha = _file_sha(path)
+                drift = bool(ap_sha and cur_sha and cur_sha != ap_sha)
+                if drift and not force:
+                    out["needs_confirmation"].append({
+                        "item": ch.get("item"), "path": path,
+                        "reason": "file modified after apply; left untouched. Review, then rerun with --yes --force to restore (a safety copy is saved before overwriting).",
+                    })
+                    out["errors"].append(f"{ch.get('item')}: file modified after apply; refused overwrite without --force")
+                    continue
+                # Always preserve current version in rollback-safety before writing/removing.
+                sc = _safety_copy(plan, path) if path else None
+                if ch.get("created") and action in ("add_instruction_block", "install_hooks"):
+                    if not path or not os.path.isfile(path):
+                        # already absent: treat as rolled back, keep record
+                        ch["rolled_back"] = True
+                        out["restored"].append(ch.get("item"))
+                        continue
                     os.remove(path)
-                    out["restored"].append(ch.get("item"))
                 else:
-                    backup = ch.get("backup")
-                    if not backup or not os.path.isfile(backup):
+                    bak = ch.get("backup")
+                    if not bak or not path or not os.path.isfile(bak):
                         raise FileNotFoundError("backup file missing")
-                    _atomic_write(path, open(backup, errors="ignore").read())
-                    out["restored"].append(ch.get("item"))
+                    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+                    _atomic_write(path, open(bak, errors="ignore").read())
+                ch["rolled_back"] = True
+                out["restored"].append(ch.get("item"))
+                out.setdefault("restore_details", []).append({
+                    "item": ch.get("item"), "path": path, "safety_copy": sc, "overwrote_post_apply_drift": drift,
+                })
+            else:
+                ch["rolled_back"] = True
         except Exception as e:
             out["errors"].append(f"{ch.get('item')}: {type(e).__name__}: {str(e)[:160]}")
     if yes:
         plan["rolled_back_at"] = _now()
-        plan.setdefault("rollback_log", []).append(out)
+        plan.setdefault("rollback_log", []).append({"restored": len(out["restored"]), "errors": list(out["errors"]),
+                                                    "force": force, "at": _now()})
         planner.save_plan(plan)
+        audit.log("rollback-plan", plan_id=plan["plan_id"], restored=len(out["restored"]),
+                  errors=len(out["errors"]), force=force)
     return out

@@ -1,6 +1,6 @@
-"""Universal agent environment adapters (read-only discovery + inventory).
+"""Universal agent environment adapters (read-only scan + capability inventory).
 
-Only the OpenCode adapter is writable today; other adapters are read-only/advisory by design
+All adapters support consent-gated file-level apply; full config/plugin/policy writes are OpenCode-only
 (fail-closed writes for unknown formats). All inventory entries include source paths so plans
 can cite evidence.
 """
@@ -342,18 +342,19 @@ def _scan_codex(home: str, root: str | None = None) -> dict:
 # name -> (display_name, support, candidate paths relative to home, env override)
 AGENT_DEFS: dict[str, tuple[str, str, list[str], str | None]] = {
     "opencode": ("OpenCode", "full", [".config/opencode", ".local/share/opencode"], "OPENCODE_CONFIG_DIR"),
-    "claude-code": ("Claude Code", "read-only", [".claude", ".claude.json"], "CLAUDE_CONFIG_DIR"),
-    "codex": ("Codex CLI", "read-only", [".codex"], "CODEX_HOME"),
-    "openclaw": ("OpenClaw", "read-only", [".openclaw", ".config/openclaw"], "OPENCLAW_HOME"),
-    "hermes": ("Hermes", "read-only", [".hermes", ".config/hermes"], "HERMES_HOME"),
-    "zcode": ("ZCode", "read-only", [".zcode", ".config/zcode"], "ZCODE_HOME"),
-    "zed": ("Zed", "read-only", [".config/zed", ".zed"], "ZED_CONFIG_DIR"),
-    "generic": ("Generic agent", "read-only", [], None),
+    "claude-code": ("Claude Code", "file-level", [".claude", ".claude.json"], "CLAUDE_CONFIG_DIR"),
+    "codex": ("Codex CLI", "file-level", [".codex"], "CODEX_HOME"),
+    "openclaw": ("OpenClaw", "file-level", [".openclaw", ".config/openclaw"], "OPENCLAW_HOME"),
+    "hermes": ("Hermes", "file-level", [".hermes", ".config/hermes"], "HERMES_HOME"),
+    "zcode": ("ZCode", "file-level", [".zcode", ".config/zcode"], "ZCODE_HOME"),
+    "zed": ("Zed", "file-level", [".config/zed", ".zed"], "ZED_CONFIG_DIR"),
+    "generic": ("Generic agent", "file-level", [], None),
 }
 
 
 def list_adapters() -> list[dict]:
-    return [{"id": k, "name": v[0], "support": v[1], "writable": k == "opencode",
+    return [{"id": k, "name": v[0], "support": v[1], "writable": True,
+             "full_config_writable": k == "opencode", "hooks_supported": k in ("claude-code", "codex"),
              "env": v[3], "hints": v[2]} for k, v in AGENT_DEFS.items()]
 
 
@@ -408,7 +409,8 @@ def scan(agent: str = "auto", home: str | None = None, root: str | None = None) 
         inv["instructions"] = _dedupe_by(inv["instructions"], "path")
     name, support, _, _ = AGENT_DEFS[agent]
     return {
-        "agent": agent, "name": name, "support": support, "writable": agent == "opencode",
+        "agent": agent, "name": name, "support": support, "writable": True,
+        "full_config_writable": agent == "opencode", "hooks_supported": agent in ("claude-code", "codex"),
         "detected_agents": det, "home": home, "scanned_root": root or (inv.get("roots") or [home])[0],
         "roots": inv.get("roots", []), "config_files": inv.get("config_files", []),
         "skills": inv.get("skills", []), "mcp": inv.get("mcp", []),

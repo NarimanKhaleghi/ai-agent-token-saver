@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime
+import json
 import os
 from typing import Any
 
@@ -43,6 +44,24 @@ def verify_plan(plan_path: str) -> dict:
                     ok = "ai-agent-token-saver:start" in txt and "ai-agent-token-saver:end" in txt
                 except OSError:
                     ok = False
+            checks.append({"name": iid, "ok": ok, "detail": path})
+        elif action == "install_hooks":
+            path = ch.get("path")
+            ok = False
+            try:
+                if path and os.path.isfile(path):
+                    d = jsonc.loads(open(path).read())
+                    item = next((it for it in plan.get("items", []) if it.get("id") == iid), {})
+                    frag = (item.get("details") or {}).get("hooks") or {}
+                    ok = True
+                    for ev, groups in frag.items():
+                        found_cmds = {h.get("command") for cg in (d.get("hooks", {}).get(ev) or [])
+                                      if isinstance(cg, dict) for h in (cg.get("hooks") or []) if isinstance(h, dict)}
+                        expected_cmds = {h["command"] for g in groups for h in g.get("hooks", [])}
+                        if not expected_cmds.issubset(found_cmds):
+                            ok = False
+            except Exception:
+                ok = False
             checks.append({"name": iid, "ok": ok, "detail": path})
         elif action == "set_update_notify":
             path = ch.get("path")

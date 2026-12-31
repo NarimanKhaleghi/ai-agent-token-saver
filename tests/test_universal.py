@@ -1,5 +1,7 @@
 import json
 import os
+import re
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -157,7 +159,9 @@ class AdaptersTest(UniversalBase):
             f.write(json.dumps({"sessionId": "s1", "type": "tool", "tool_name": "github__list_issues"}) + "\n")
         sc = adapters.scan("claude-code", home=self.home)
         self.assertEqual(sc["agent"], "claude-code")
-        self.assertFalse(sc["writable"])
+        self.assertTrue(sc["writable"])
+        self.assertFalse(sc["full_config_writable"])
+        self.assertEqual(sc["support"], "file-level")
         self.assertTrue(any(s["id"] == "claude-skill" for s in sc["skills"]))
         self.assertTrue(any(m["name"] == "github" for m in sc["mcp"]))
         us = usage.collect("claude-code", sc)
@@ -226,6 +230,135 @@ class AdaptersTest(UniversalBase):
         self.assertEqual(rb["errors"], [], rb)
         self.assertIn("Existing user rules.\n", open(os.path.join(base, "CLAUDE.md")).read())
         self.assertNotIn("ai-agent-token-saver:start", open(os.path.join(base, "CLAUDE.md")).read())
+
+    def _run_hook(self, cmd, payload):
+        r = subprocess.run(["/bin/sh", "-c", cmd], input=json.dumps(payload), capture_output=True,
+                           text=True, timeout=10, env=dict(os.environ))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_claude_hooks_install_protocol_rollback_and_idempotency(self):
+        base = os.path.join(self.home, ".claude")
+        os.makedirs(base, exist_ok=True)
+        self.make_skill(base, "long", "y" * 260)
+        sp = os.path.join(base, "settings.json")
+        orig_obj = {"model": "sonnet", "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo user-hook"}]}]}}
+        raw_orig = json.dumps(orig_obj, indent=2)
+        with open(sp, "w") as f:
+            f.write(raw_orig)
+        sc, us, plan = planner.scan_and_plan("claude-code", home=self.home, tier=2)
+        item = next(it for it in plan["items"] if it["action"] == "install_hooks")
+        self.assertTrue(item["applicable"])
+        ppath = planner.save_plan(plan)
+        self.assertEqual(apply_plan.apply_plan(ppath, yes=True)["changes"], [])  # unapproved
+        consent.approve_plan(ppath, items=[item["id"]])
+        res = apply_plan.apply_plan(ppath, yes=True)
+        self.assertEqual(res["errors"], [], res)
+        self.assertTrue(verify.verify_plan(ppath)["ok"])
+        merged = jsonc.loads(open(sp).read())
+        self.assertEqual(merged["model"], "sonnet")
+        self.assertTrue(any("user-hook" in json.dumps(g) for g in merged["hooks"]["PreToolUse"]))
+        pre_cmd = [h["command"] for g in merged["hooks"]["PreToolUse"] for h in g["hooks"]
+                   if "tokensaver.hook_runner" in h.get("command", "")][0]
+        post_cmd = [h["command"] for g in merged["hooks"]["PostToolUse"] for h in g["hooks"]
+                    if "tokensaver.hook_runner" in h.get("command", "")][0]
+        # protocol: PreToolUse admission decisions
+        d1 = self._run_hook(pre_cmd, {"hook_event_name": "PreToolUse", "tool_name": "Write",
+                                      "tool_input": {"file_path": os.path.join(base, "skills", "bad", "SKILL.md")}})
+        self.assertEqual(d1["hookSpecificOutput"]["permissionDecision"], "deny")
+        d2 = self._run_hook(pre_cmd, {"hook_event_name": "PreToolUse", "tool_name": "Read",
+                                      "tool_input": {"file_path": os.path.join(base, "skills", "other", "SKILL.md")}})
+        self.assertEqual(d2["hookSpecificOutput"]["permissionDecision"], "deny")
+        d3 = self._run_hook(pre_cmd, {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                                      "tool_input": {"command": "mkdir -p .claude/skills/new"}})
+        self.assertEqual(d3["hookSpecificOutput"]["permissionDecision"], "deny")
+        ok1 = self._run_hook(pre_cmd, {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                                       "tool_input": {"command": "python3 -m tokensaver admit skill /tmp/x --yes"}})
+        self.assertEqual(ok1, {})
+        ok2 = self._run_hook(pre_cmd, {"hook_event_name": "PreToolUse", "tool_name": "Read",
+                                       "tool_input": {"file_path": os.path.join(base, "skills", "ok", "refs", "ref.md")}})
+        self.assertEqual(ok2, {})
+        ok3 = self._run_hook(pre_cmd, {"hook_event_name": "PreToolUse", "tool_name": "Skill",
+                                       "tool_input": {"skill": "web-search"}})
+        self.assertEqual(ok3, {})
+        # protocol: PostToolUse L1 shapes Bash stdout preserving output shape and exact bytes
+        big_log = "\n".join(f"log step {i} finished status=ok payload='word '" + "x" * 40 for i in range(500))
+        tr = {"stdout": big_log, "stderr": "keep stderr exactly", "interrupted": False, "isImage": False}
+        p1 = self._run_hook(post_cmd, {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_response": tr})
+        upd = p1["hookSpecificOutput"]["updatedToolOutput"]
+        self.assertEqual(upd["stderr"], "keep stderr exactly")
+        self.assertFalse(upd["interrupted"])
+        self.assertFalse(upd["isImage"])
+        self.assertIn("sha256=", upd["stdout"])
+        self.assertLess(len(upd["stdout"]), len(big_log))
+        pth = re.search(r"full: (\S+)", upd["stdout"]).group(1)
+        self.assertEqual(open(pth, "rb").read(), big_log.encode())
+        # secrets are never compacted
+        sec_log = "token ghp_" + "a" * 30 + " " + big_log
+        self.assertEqual(self._run_hook(post_cmd, {"hook_event_name": "PostToolUse", "tool_name": "Bash",
+                                                  "tool_response": {**tr, "stdout": sec_log}}), {})
+        # re-planning after install does not propose duplicate hook installation
+        _, _, plan2 = planner.scan_and_plan("claude-code", home=self.home, tier=2)
+        self.assertFalse(any(it["action"] == "install_hooks" for it in plan2["items"]))
+        rb = apply_plan.rollback_plan(ppath, yes=True)
+        self.assertEqual(rb["errors"], [], rb)
+        self.assertEqual(open(sp).read(), raw_orig)
+
+    def test_codex_generic_openclaw_apply_verify_rollback(self):
+        # Codex: skill shorten + AGENTS.md instruction block + hooks.json install_hooks
+        cbase = os.path.join(self.home, ".codex")
+        os.makedirs(cbase, exist_ok=True)
+        self.make_skill(cbase, "longcodex", "z" * 260)
+        ap = os.path.join(cbase, "AGENTS.md")
+        with open(ap, "w") as f:
+            f.write("user codex rules\n")
+        sc, us, plan = planner.scan_and_plan("codex", home=self.home, tier=2)
+        self.assertTrue(sc["hooks_supported"])
+        self.assertFalse(sc["full_config_writable"])
+        ids = [it["id"] for it in plan["items"]
+               if it["action"] in ("shorten_description", "add_instruction_block", "install_hooks")]
+        self.assertEqual(len(ids), 3, ids)
+        ppath = planner.save_plan(plan)
+        consent.approve_plan(ppath, items=ids)
+        res = apply_plan.apply_plan(ppath, yes=True)
+        self.assertEqual(res["errors"], [], res)
+        self.assertTrue(verify.verify_plan(ppath)["ok"])
+        hp = os.path.join(cbase, "hooks.json")
+        hd = json.load(open(hp))
+        cmd = hd["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        denied = self._run_hook(cmd, {"hook_event_name": "PreToolUse", "tool_name": "apply_patch",
+                                      "tool_input": {"command": "*** Begin Patch\n*** Add File: .opencode/skills/x/SKILL.md\n*** End Patch"}})
+        self.assertEqual(denied["hookSpecificOutput"]["permissionDecision"], "deny")
+        rb = apply_plan.rollback_plan(ppath, yes=True)
+        self.assertEqual(rb["errors"], [], rb)
+        self.assertFalse(os.path.exists(hp))
+        self.assertEqual(open(ap).read(), "user codex rules\n")
+        self.assertIn("z" * 260, open(os.path.join(cbase, "skills", "longcodex", "SKILL.md")).read())
+        # generic and OpenClaw roots: file-level writes with backup/rollback, no hook injection
+        for agent, envname, rdir in (("generic", None, os.path.join(self.tmp, "gen-root")),
+                                     ("openclaw", "OPENCLAW_HOME", os.path.join(self.tmp, "oc-root"))):
+            self.make_skill(rdir, f"skill-{agent}", "q" * 260)
+            with open(os.path.join(rdir, "AGENTS.md"), "w") as f:
+                f.write(f"existing {agent}\n")
+            patcher = mock.patch.dict(os.environ, {envname: rdir}) if envname else mock.patch.dict(os.environ, {})
+            with patcher:
+                sc2, us2, p2 = planner.scan_and_plan(agent, home=self.home, root=rdir, tier=2)
+                self.assertEqual(sc2["support"], "file-level")
+                self.assertFalse(sc2["full_config_writable"])
+                self.assertFalse(any(it["action"] == "install_hooks" for it in p2["items"]))
+                ids2 = [it["id"] for it in p2["items"] if it["action"] in ("shorten_description", "add_instruction_block")]
+                self.assertEqual(len(ids2), 2, ids2)
+                pp2 = planner.save_plan(p2)
+                consent.approve_plan(pp2, items=ids2)
+                r2 = apply_plan.apply_plan(pp2, yes=True)
+                self.assertEqual(r2["errors"], [], r2)
+                self.assertTrue(verify.verify_plan(pp2)["ok"])
+                self.assertIn("ai-agent-token-saver:start", open(os.path.join(rdir, "AGENTS.md")).read())
+                rb2 = apply_plan.rollback_plan(pp2, yes=True)
+                self.assertEqual(rb2["errors"], [], rb2)
+                self.assertEqual(open(os.path.join(rdir, "AGENTS.md")).read(), f"existing {agent}\n")
+                self.assertIn("q" * 260, open(os.path.join(rdir, "skills", f"skill-{agent}", "SKILL.md")).read())
+
 
 if __name__ == "__main__":
     unittest.main()

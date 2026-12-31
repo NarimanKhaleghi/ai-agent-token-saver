@@ -38,18 +38,41 @@ CONCISE_BLOCK = """<!-- ai-agent-token-saver:start -->
 <!-- ai-agent-token-saver:end -->"""
 
 
-def _instruction_target(scan: dict) -> str | None:
+def _instruction_targets(scan: dict) -> list[str]:
     if scan.get("agent") == "opencode":
-        return None
+        return []
     home = scan.get("home") or os.path.expanduser("~")
     agent = scan.get("agent")
-    roots = scan.get("roots") or []
+    roots = [r for r in (scan.get("roots") or []) if isinstance(r, str) and r]
+    if not roots and scan.get("scanned_root"):
+        roots = [scan["scanned_root"]]
+    out: list[str] = []
     if agent == "claude-code":
-        return os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude"), "CLAUDE.md")
-    if agent == "codex":
-        return os.path.join(os.environ.get("CODEX_HOME") or os.path.join(home, ".codex"), "AGENTS.md")
-    root = roots[0] if roots else (scan.get("scanned_root") or home)
-    return os.path.join(root, "AGENTS.md")
+        cfg_base = os.path.abspath(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude"))
+        out.append(os.path.join(cfg_base, "CLAUDE.md"))
+        # Also cover explicit project/root scans outside the global config dir.
+        for r in roots:
+            ra = os.path.abspath(r)
+            if os.path.realpath(ra) != os.path.realpath(cfg_base):
+                out.append(os.path.join(ra, "CLAUDE.md"))
+    elif agent == "codex":
+        cfg_base = os.path.abspath(os.environ.get("CODEX_HOME") or os.path.join(home, ".codex"))
+        out.append(os.path.join(cfg_base, "AGENTS.md"))
+        for r in roots:
+            ra = os.path.abspath(r)
+            if os.path.realpath(ra) != os.path.realpath(cfg_base):
+                out.append(os.path.join(ra, "AGENTS.md"))
+    else:
+        for r in roots:
+            out.append(os.path.join(os.path.abspath(r), "AGENTS.md"))
+    seen: set[str] = set()
+    uniq: list[str] = []
+    for t in out:
+        rt = os.path.realpath(t)
+        if rt not in seen:
+            seen.add(rt)
+            uniq.append(t)
+    return uniq
 
 
 def _item(scan: dict, **kw: Any) -> dict:
@@ -72,6 +95,7 @@ def _item(scan: dict, **kw: Any) -> dict:
 def build_plan(scan: dict, usage: dict, tier: int = 2, days: int = 14, include_quarantine: bool = False) -> dict:
     items: list[dict] = []
     writable = bool(scan.get("writable"))
+    full_writable = bool(scan.get("full_config_writable", scan.get("agent") == "opencode"))
     measured = bool(usage.get("available"))
     for s in scan.get("skills", []):
         sid = s.get("id")
@@ -147,13 +171,12 @@ def build_plan(scan: dict, usage: dict, tier: int = 2, days: int = 14, include_q
     settings = scan.get("settings") or {}
     if settings.get("update") not in (None, "notify", "disable"):
         items.append(_item(scan, id="setting:update:notify", kind="setting", action="set_update_notify", name="update",
-                           path=(scan.get("config_files") or [None])[-1], tier=1, risk="low", supported=writable,
+                           path=(scan.get("config_files") or [None])[-1], tier=1, risk="low", supported=full_writable,
                            evidence={"current": settings.get("update")},
                            consequence="Changes OpenCode update policy to notify instead of silently upgrading; backup is created first.",
                            reason="Prevents surprise upgrades from changing prompt/tool behavior."))
     if scan.get("agent") != "opencode":
-        target = _instruction_target(scan)
-        if target:
+        for idx, target in enumerate(_instruction_targets(scan)):
             current = ""
             try:
                 if os.path.isfile(target):
@@ -161,13 +184,40 @@ def build_plan(scan: dict, usage: dict, tier: int = 2, days: int = 14, include_q
             except OSError:
                 pass
             if "ai-agent-token-saver:start" not in current:
-                items.append(_item(scan, id="instruction:add-concise-block", kind="instruction",
+                iid = "instruction:add-concise-block" if idx == 0 else f"instruction:add-concise-block:{idx + 1}"
+                items.append(_item(scan, id=iid, kind="instruction",
                                    action="add_instruction_block", name="concise-block", path=target, tier=1,
                                    risk="low", supported=True, evidence={"target": target, "exists": os.path.isfile(target),
                                                                            "current_chars": len(current)},
                                    consequence="A small marked block of concise/minimal-code rules is appended to the instruction file (backup created; rollback restores). Existing instructions are preserved.",
                                    reason="Agent has no managed concise-rule block yet; output/reasoning overhead can be reduced.",
                                    details={"block": CONCISE_BLOCK, "target": target}))
+        if scan.get("hooks_supported") or scan.get("agent") in ("claude-code", "codex"):
+            from . import hook_runner as hr
+            agent = scan["agent"]
+            target = hr.hook_target_path(agent, home=scan.get("home"))
+            existing_txt = ""
+            try:
+                if os.path.isfile(target):
+                    existing_txt = open(target, errors="ignore").read()
+            except OSError:
+                pass
+            if "tokensaver.hook_runner" not in existing_txt:
+                is_claude = agent == "claude-code"
+                items.append(_item(scan, id="hook:install-hooks", kind="hook", action="install_hooks",
+                                   name="tokensaver-hooks", path=target, tier=2, risk="medium", supported=True,
+                                   evidence={"target": target, "events": list(hr.hook_fragment(agent).keys())},
+                                   consequence=(
+                                       "Adds PreToolUse skill-admission enforcement plus PostToolUse Bash stdout L1 shaping (exact original stored and SHA-256 verified) to Claude settings.json; existing hooks/keys preserved, backup+rollback."
+                                       if is_claude else
+                                       "Adds a PreToolUse hook that blocks direct skill-file edits/reads to ~/.codex/hooks.json; Codex will require you to review/trust the hook in its UI (never bypassed). Backup+rollback."
+                                   ),
+                                   reason=(
+                                       "Claude Code has official hooks that enforce admission and compact large Bash outputs on every turn."
+                                       if is_claude else
+                                       "Codex supports official PreToolUse hooks (trusted by user) for blocking direct skill bypasses."
+                                   ),
+                                   details={"target": target, "hooks": hr.hook_fragment(agent), "events": list(hr.hook_fragment(agent).keys())}))
     # Keep only items at or below requested tier (info tier 0 always included)
     selected = [it for it in items if int(it.get("tier", 0)) <= int(tier)]
     counts: dict[str, int] = {}
@@ -178,20 +228,20 @@ def build_plan(scan: dict, usage: dict, tier: int = 2, days: int = 14, include_q
         "plan_id": None,
         "created_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         "agent": scan.get("agent"), "agent_name": scan.get("name"), "support": scan.get("support"),
-        "writable": writable, "tier": int(tier), "window_days": int(days),
+        "writable": writable, "full_config_writable": full_writable, "tier": int(tier), "window_days": int(days),
         "usage_available": measured, "usage_source": usage.get("source"),
         "summary": {"skills": len(scan.get("skills", [])), "mcp": len(scan.get("mcp", [])),
                     "instructions": len(scan.get("instructions", [])), "plugins": len(scan.get("plugins", [])),
                     "agents": len(scan.get("agents", [])), "commands": len(scan.get("commands", [])),
                     "actions": counts},
         "items": selected,
-        "safe_roots": sorted({os.path.realpath(x) for x in (list(scan.get("roots") or []) + [scan.get("scanned_root"), scan.get("home")]) if x}),
+        "safe_roots": sorted({os.path.realpath(x) for x in (list(scan.get("roots") or []) + [scan.get("scanned_root"), scan.get("home")] + [os.path.dirname((it.get("details") or {}).get("target")) for it in selected if (it.get("details") or {}).get("target")]) if x}),
         "approvals": {},
         "guardrails": [
             "No change is applied without explicit approval of each item.",
             "Removals/quarantines are reversible and archived; original files are backed up.",
             "unknown usage is never treated as unused; credential files are never read.",
-            "Non-writable adapters produce advisory-only plans.",
+            "Only explicitly approved item IDs are written; unsupported actions/configs stay advisory.",
         ],
     }
     canonical = json.dumps({k: plan[k] for k in ("agent", "tier", "items", "safe_roots")}, sort_keys=True, ensure_ascii=False).encode()

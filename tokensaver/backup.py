@@ -80,8 +80,10 @@ def create_backup(extra_paths: list[str] | None = None, home: str | None = None,
         kind = _copy(src, dst)
         entry = {"source": rel, "source_abs": src, "backup_rel": backup_rel, "type": kind}
         if kind == "file":
-            entry.update({"size": os.path.getsize(src), "sha256": _sha256(src),
-                          "mode": oct(os.stat(src).st_mode & 0o777)})
+            entry.update({"size": os.path.getsize(dst), "sha256": _sha256(dst),
+                          "mode": oct(os.stat(dst).st_mode & 0o777)})
+        elif kind == "dir":
+            entry["tree_sha256"] = _tree_sha256(dst)
         elif kind == "symlink":
             entry["target"] = os.readlink(src)
         entries.append(entry)
@@ -89,10 +91,37 @@ def create_backup(extra_paths: list[str] | None = None, home: str | None = None,
     manifest = {"created_at": datetime.datetime.now().astimezone().isoformat(), "backup_dir": bdir,
                 "home": home, "entries": entries}
     mp = os.path.join(bdir, "manifest.json")
-    with open(mp, "w") as f:
-        json.dump(manifest, f, indent=2, ensure_ascii=False)
-    os.chmod(mp, 0o600)
+    tmp = mp + ".tmp"
+    raw = json.dumps(manifest, indent=2, ensure_ascii=False).encode("utf-8")
+    with open(tmp, "wb") as f:
+        f.write(raw)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, mp)
+    with open(mp + ".sha256", "w") as f:
+        f.write(__import__("hashlib").sha256(raw).hexdigest() + "\n")
+    os.chmod(mp + ".sha256", 0o600)
+    from . import audit as _audit
+    _audit.log("backup-create", backup_dir=bdir, entries=len(entries))
     return bdir
+
+
+def _tree_sha256(root: str) -> str:
+    h = hashlib.sha256()
+    entries: list[tuple[str, str]] = []
+    for dp, dn, fn in os.walk(root, followlinks=False):
+        dn[:] = sorted(d for d in dn if not os.path.islink(os.path.join(dp, d)))
+        for n in sorted(fn):
+            p = os.path.join(dp, n)
+            rel = os.path.relpath(p, root)
+            if os.path.islink(p):
+                entries.append((rel + "->" + os.readlink(p), "link"))
+            elif os.path.isfile(p):
+                entries.append((rel, _sha256(p)))
+    for k, val in sorted(entries, key=lambda x: x[0].encode()):
+        h.update((k + "\0" + val + "\n").encode())
+    return h.hexdigest()
 
 
 def list_backups() -> list[str]:

@@ -6,5 +6,5 @@
 - Tools: prefer rg then read ranges; batch independent calls; use execute/Code Mode for repetitive shell chains; never dump big files/logs.
 - Compaction: exact original is at the printed path; read it only when needed; if the file is missing (retention/expiry), rerun the smallest command instead of guessing.
 - Delegate bounded public/light work to the free helper with a self-contained packet; never send private code/secrets/data to free/contributor models. Escalate once with full context on failure; no hidden paid fallback.
-- Capabilities: to add/change a skill, MCP or plugin use `tokensaver admit` and explicit user approval; never create/edit skill files directly or read unapproved skill files via shell. Use `tokensaver capabilities search` for on-demand skills.
+- Capabilities: to add/change a skill (project scope: `--scope project --project DIR`), MCP or plugin use `tokensaver admit` with user approval; never create/edit skill files directly or read unapproved skill files. Use `tokensaver capabilities search/show` on demand.
 - Never print/log/commit secrets.

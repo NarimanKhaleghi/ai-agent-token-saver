@@ -6,9 +6,9 @@ import json
 import os
 from typing import Any
 
-from . import planner
+from . import audit, planner
 
-ACTIONABLE = {"quarantine", "shorten_description", "set_update_notify", "remove_mcp", "add_instruction_block"}
+ACTIONABLE = {"quarantine", "shorten_description", "set_update_notify", "remove_mcp", "add_instruction_block", "install_hooks"}
 
 
 def approve_plan(plan_path: str, items: list[str] | None = None, approve_all: bool = False,
@@ -29,6 +29,7 @@ def approve_plan(plan_path: str, items: list[str] | None = None, approve_all: bo
         p.setdefault("approvals", {})[iid] = {"approved_at": now, "approved_by": by}
     if plan is None:
         planner.save_plan(p)
+    audit.log("approve-plan", plan_id=p.get("plan_id"), items=chosen, approve_all=approve_all, by=by)
     return {"plan_id": p.get("plan_id"), "approved": chosen, "approved_at": now}
 
 

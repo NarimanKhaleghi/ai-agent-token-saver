@@ -10,10 +10,12 @@ circuit breaker (default +35 percentage points, hard 90% rolling / 85% weekly).
   free-pool privacy/region/selection, guard safety, pre-existing ownership, fail-closed breaker, privacy scan,
   15-task real-repo manifest invariants, admission gate/quarantine/policies/review cache, pricing estimates,
   lazy capabilities skill index + ephemeral stdio MCP client).
-- `cd plugin && bun test ../tests/plugin_probe.test.ts`: 9 tests pass (metrics, L1 shaping for
+- `cd plugin && bun test ../tests/plugin_probe.test.ts`: 11 tests pass (metrics, L1 shaping for
   shell/execute/read/webfetch, free bypass, secret/code/YAML/HTML/line-numbered-code protection,
   fail-closed public-helper privacy gate including tool-result pass-through, deterministic L2 + exact retrieval,
-  L2 budget protection inside a single long turn, lossless code pointerization with exact original retrieval).
+  L2 budget protection inside a single long turn, lossless code pointerization with exact original retrieval,
+  hard permission Admission hook + approved-hash preservation + cross-language hash parity + tamper denial,
+  budget stop on multiple huge results).
 - `python3 scripts/check_privacy.py .`: clean.
 - All six built-in profiles + local profile validate; rolled install → delete runtime/config → `repair` →
   `uninstall` round-trip preserves user keys, comments and JSONC object equality on a disposable HOME.
@@ -65,8 +67,13 @@ circuit breaker (default +35 percentage points, hard 90% rolling / 85% weekly).
   unsafe/unknown writes are refused. Usage-unavailable items are labelled `review_unused`, **never auto-quarantined**
   (explicit `--include-quarantine` is required for quarantine actions).
 - Added `skills audit` for skill description/body footprint + usage recommendations.
-- Tests: 58 Python + 9 Bun (universal flow, guardrails, plan integrity, rollback, file-level apply/rollback for
-  Claude Code and generic fixtures, project-scope admission + guard quarantine, HTML/README bilingual checks).
+- Tests: 71 Python (70 runnable everywhere + 1 isolated OpenCode server e2e auto-skipped when binary absent) +
+  11 Bun (universal flow, Claude/Codex/generic/OpenClaw apply+verify+rollback, Claude/Codex hook command protocol
+  via real `sh -c`, project-scope admission, name-collision/hash-tamper guard, loud policy-sync errors, guard timer
+  unit sync, and real isolated OpenCode server permission/skill policy e2e that also asserts live config/registry
+  hashes unchanged), plus 7 data-safety/recovery tests (no-write preview rollback, post-backup file preservation,
+  rollback-of-rollback, manifest/file tamper pre-abort, post-apply drift refusal + safety copy + idempotency, guard
+  restore no-overwrite + checksum refusal, runtime-only update on noop config, secret-free audit log, bulk-approve gate).
   Docs: full bilingual README (EN/FA), single-page bilingual GitHub Pages site `docs/index.html` (self-contained,
   theme/lang switch, real numbers, caveats), `docs/ADMISSION_GATE.md`.
 

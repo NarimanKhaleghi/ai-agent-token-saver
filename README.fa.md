@@ -27,7 +27,7 @@ AI Agent Token Saver یک ابزار و پروتکل **خودبهینه‌ساز
 | **اندازه‌گیری، نه حدس** | استفاده از لاگ/دیتابیس واقعی؛ اگر داده نبود `usage_unavailable` علامت می‌خورد و «بی‌استفاده» فرض نمی‌شود. |
 | **گیت کیفیت** | تغییرات verify می‌شوند؛ نتایج A/B صادقانه (شامل نویز/شکست) گزارش می‌شوند. |
 | **بدون دسترسی به کلیدها** | `auth.json`، `.env`، توکن‌ها و secrets هرگز خوانده/چاپ/کپی نمی‌شوند. |
-| **قابل استفاده برای هر ایجنت** | یک CLI + یک `SKILL.md` استاندارد؛ OpenCode اتوماسیون کامل؛ Claude Code/Codex/OpenClaw/Hermes/ZCode/Zed/generic بهینه‌سازی فایل‌محور ایمن اسکیل/instruction با backup و rollback. |
+| **قابل استفاده برای هر ایجنت** | یک CLI + یک `SKILL.md` استاندارد؛ OpenCode اتوماسیون کامل + گیت اجباری Admission در سطح permission hook؛ Claude Code و Codex hook رسمی با نصب تأییدشده به‌علاوه بهینه‌سازی فایل‌محور؛ OpenClaw/Hermes/ZCode/Zed/generic بهینه‌سازی فایل‌محور امن اسکیل/instruction — همه با backup و rollback. |
 | **راهنمای مدل قوی** | Skill صریحاً می‌گوید مرحلهٔ اسکن/تحلیل/تصمیم با قوی‌ترین مدل و بالاترین reasoning انجام شود. |
 
 ---
@@ -44,7 +44,7 @@ AI Agent Token Saver یک ابزار و پروتکل **خودبهینه‌ساز
 | **قواعد مختصر/کد کمینه** (۲ اجرای جفت، رفع باگ `calc.py`؛ تست‌ها دست‌نخورده) | میانگین output: ۵۶۲؛ instructions: ۲٬۲۶۷ کاراکتر | میانگین output: ۳۹۴.۵؛ instructions: ۱٬۲۶۹ کاراکتر | **output -29.8%**؛ instructions **-44%** | تست‌ها ۲/۲ پاس؛ pilot کوچک جهت‌نما |
 | **۱۵ تسک واقعی** (۵ تسک exact-answer در هرکدام از `opencode-hotkeys`، `research-os`، `tinyasr-obsidian-plugin`) | observe: 15/15، 211,104 ورودی کل | l1-only: 15/15، 218,078 ورودی کل | برابری (خواندن‌های کوچک، انتظار صرفه‌جویی نبود) | اثبات عدم افت کیفیت؛ ادعای صرفه‌جویی نیست |
 | **Helper رایگان** | — | `system_chars=6481`، ۳ tool schema = 2074 کاراکتر | — | در خطای ۴۲۹ سهمیهٔ رایگان، **هیچ fallback پولی رخ نداد** |
-| **تست‌ها/ایمنی** | — | **۵۸ تست Python + ۹ تست Bun** | — | privacy scan پاک؛ CI سبز |
+| **تست‌ها/ایمنی** | — | **۷۱ تست Python + ۱۱ تست Bun** | — | privacy scan پاک؛ CI سبز |
 | **پاک‌سازی context ثابت (اندازه‌گیری محلی تاریخی)** | session قدیمی 52,547 کاراکتر/request | session جدید 15,787–15,995 کاراکتر/request | **~-70% کاراکتر ثابت** | از گزارش‌های محلی؛ با `tokensaver diagnostics` دوباره بسنج |
 
 ### سناریوهای تست‌شده دقیقاً چه بودند؟
@@ -161,17 +161,20 @@ python3 install.py --profile balanced --yes
 | ایجنت | تشخیص | شاهد مصرف | اعمال | وضعیت |
 |---|---|---|---|---|
 | **OpenCode** | config/data dirs | SQLite session/tool DB | اعمال کامل + rollback + policy | **کامل (تست‌شده)** |
-| **Claude Code** | `~/.claude`، `CLAUDE_CONFIG_DIR`، `~/.claude.json` | JSONL transcript در صورت وجود | بهینه‌سازی فایل‌محور اسکیل/بلوک instruction با backup/rollback؛ MCP مشاوره‌ای | adapter + fixture |
-| **Codex CLI** | `~/.codex`، `CODEX_HOME` | JSONL logs در صورت وجود | بهینه‌سازی فایل‌محور اسکیل/بلوک instruction با backup/rollback؛ MCP مشاوره‌ای | adapter + fixture |
-| **OpenClaw / Hermes / ZCode / Zed** | env/مسیر یا `--root` | JSONL logs در صورت وجود | بهینه‌سازی فایل‌محور اسکیل/instruction (fixture-tested)؛ MCP مشاوره‌ای | discovery + fixture |
+| **Claude Code** | `~/.claude`، `CLAUDE_CONFIG_DIR`، `~/.claude.json` | JSONL transcript در صورت وجود | نوشتن فایل‌محور + نصب hook تأییدشدهٔ `PreToolUse` (Admission) و `PostToolUse` (کاهش stdout بزرگ Bash با `updatedToolOutput`) با backup/rollback | تست پروتکل با `sh -c` واقعی + fixture apply/rollback (باینری `claude` نصب نبود) |
+| **Codex CLI** | `~/.codex`، `CODEX_HOME` | JSONL logs در صورت وجود | نوشتن فایل‌محور + hook `PreToolUse` در `hooks.json` (نیازمند تأیید trust در خود Codex؛ هرگز bypass نمی‌شود) | تست پروتکل + apply/rollback (باینری `codex` نصب نبود) |
+| **OpenClaw / Hermes / ZCode / Zed** | env/مسیر یا `--root` | JSONL logs در صورت وجود | بهینه‌سازی فایل‌محور اسکیل/instruction با backup/rollback؛ MCP مشاوره‌ای | تست apply/rollback fixture برای OpenClaw + discovery |
 | **Generic** | `--root PATH` | در صورت وجود log | بهینه‌سازی فایل‌محور اسکیل/instruction با backup/rollback | همیشه |
 
-**شفافیت:** همهٔ adapterها نوشتن فایل‌محور ایمن برای کوتاه‌کردن description اسکیل (با تأیید) و افزودن بلوک
-قواعد مختصر به فایل instruction را با backup/rollback پشتیبانی می‌کنند. اتوماسیون کامل پلاگین/L1/L2/MCP/policy
-مخصوص OpenCode است؛ ویرایش MCP و فرمت‌های ناشناخته در سایر ایجنت‌ها مشاوره‌ای/fail-closed می‌ماند. scan/propose
-همیشه فقط‌خواندنی است و هیچ نوشتنی بدون تأیید آیتم انجام نمی‌شود.
-
----
+**شفافیت:** همهٔ adapterها نوشتن فایل‌محور ایمن (کوتاه‌کردن description و بلوک instruction با backup/rollback) دارند.
+در Claude Code می‌توان hookهای `PreToolUse` (جلوگیری از ساخت/خواندن مستقیم اسکیل تأییدنشده) و `PostToolUse`
+کوتاه‌کردن stdout بزرگ Bash (با حفظ شکل دقیق خروجی و ذخیرهٔ byte-exact در store) را در `settings.json` با تأیید نصب کرد؛
+برای Codex فقط hook `PreToolUse` در `hooks.json` و فقط پس از trust کاربر در `/hooks` فعال می‌شود. چون باینری‌های `claude`
+و `codex` روی سیستم ساخت نصب نبودند، پروتکل hookها با اجرای واقعی `sh -c` طبق schema رسمی تست شده است؛ در مقابل گیت
+Admission روی OpenCode روی **سرور واقعی ایزوله OpenCode** تست شده و حتی با `permissions: allow *` فایل اسکیل
+تأییدنشده را `deny` کرده در حالی که اسکیل تأییدشدهٔ سالم و `tokensaver admit` مجاز ماندند. اسکیل‌های پروژه‌ای فقط با
+`admit --scope project --project DIR` و بر اساس مسیر+hash تأیید می‌شوند و guard هر ۲ دقیقه اسکیل تأییدنشده یا
+دستکاری‌شده را به archive قابل بازیابی منتقل می‌کند. ویرایش MCP در سایر ایجنت‌ها مشاوره‌ای/fail-closed است.
 
 ## نتایج واقعی اندازه‌گیری‌شده
 
@@ -188,7 +191,7 @@ python3 install.py --profile balanced --yes
   (تسک‌های QA کوچک L1 را فعال نمی‌کنند؛ تست برابری کیفیت).
 - **Helper:** `system_chars=6481`، ۳ tool schema (۲۰۷۴ کاراکتر)؛ در خطای ۴۲۹ سهمیهٔ رایگان، **هیچ fallback
   پولی رخ نداد**.
-- **تست‌ها:** ۵۸ تست Python + ۹ تست Bun؛ privacy scan پاک؛ CI سبز.
+- **تست‌ها:** ۷۱ تست Python + ۱۱ تست Bun؛ privacy scan پاک؛ CI سبز.
 
 ادعا نمی‌کنیم: درصد جهانی، حفظ کیفیت در همهٔ تسک‌ها، یا برابری نتیجهٔ log ساختگی با ریپوی واقعی. ادعاهای
 vendor جدا برچسب می‌خورند؛ RTK با بنچمارک مستقل رد شد (+۷.۶٪ هزینه) و ابزارهای بیرونی بدون برد خالص فعال نشدند.
@@ -200,7 +203,15 @@ vendor جدا برچسب می‌خورند؛ RTK با بنچمارک مستقل 
 - `adopt`/`scan`/`propose` هرگز config را تغییر نمی‌دهند.
 - `apply-plan` آیتم‌های تأییدنشده را رد می‌کند، adapter ناشناخته/غیرقابل‌نوشتن را fail می‌کند و پلن دست‌خورده
   (hash نامعتبر) را نمی‌پذیرد.
-- تغییرات atomic با backup هستند و `rollback-plan` آن‌ها را برمی‌گرداند.
+- **Backup پیش از هر نوشتن (یا عدم نوشتن اگر backup شکست بخورد):** اسنپ‌شات خصوصی `0700/0600` با `manifest.json`،
+  سایدکار `manifest.json.sha256` و hash تک‌فایل/درخت شامل config، runtime و رجیستری Admission؛ اعتبارسنجی JSONC قبل از جایگزینی.
+- **اجازهٔ صریح پیش از هر تغییر:** اسکن/پلن فقط‌خواندنی؛ `apply-plan` نیازمند `--yes` و تأیید item ID است؛ `approve-plan --all`
+  هم `--yes` می‌خواهد و **rollback اسنپ‌شات (`tokensaver rollback`، `./rollback.sh`، `scripts/rollback.py`) به‌طور پیش‌فرض فقط preview است و بدون `--yes` هیچ بایتی نمی‌نویسد.**
+- **بازگشت بی‌خطر و قابل برگشت برای خودش:** قبل از لمس فایل‌ها همهٔ hashها بررسی می‌شوند؛ یک «بکاپ ایمنی پیش از rollback»
+  گرفته می‌شود که خودش هم قابل rollback است؛ پوشه‌ها `merge` می‌شوند نه `rmtree` (فایل‌های جدیدی که بعد از بکاپ ساخته‌اید حذف نمی‌شوند).
+  در `rollback-plan --yes` اگر فایلی را بعد از اعمال ویرایش کرده باشید، بدون `--force` جایگزین نمی‌شود و حتی با `--force` نسخهٔ فعلی شما
+  اول در `rollback-safety/` ذخیره می‌شود. آرشیوهای guard هم با `tokensaver guard --restore <path> --yes` (بدون overwrite مقصد و با بررسی hash) بازیابی می‌شوند.
+- **لاگ audit بدون secret:** لاگ append-only در `<data>/logs/audit.jsonl` (سطح دسترسی `0600`) که محتوای فایل و کلیدهای secret/token را ثبت نمی‌کند؛ جزئیات کامل در `docs/ROLLBACK.md`.
 - گزارش‌ها در مسیر خصوصی 0700/0600 ذخیره می‌شوند و رازها هرگز خوانده نمی‌شوند.
 - Skill صریحاً می‌گوید: اول بپرس، در خطا توقف کن، شاهد را برچسب بزن، عدد بی‌شاهد نگو، و برای تحلیل/تصمیم از
   قوی‌ترین مدل و بالاترین reasoning استفاده کن.

@@ -78,7 +78,9 @@ def cmd_rollback(a):
         args += ["--backup-dir", a.backup_dir]
     if a.target_prefix:
         args += ["--target-prefix", a.target_prefix]
-    if a.dry_run:
+    if a.yes and not a.dry_run:
+        args += ["--yes"]
+    else:
         args += ["--dry-run"]
     return subprocess.call(args)
 
@@ -400,6 +402,9 @@ def cmd_propose(a):
 
 
 def cmd_approve_plan(a):
+    if getattr(a, "all", False) and not getattr(a, "yes", False):
+        print("Refusing bulk approval without explicit --yes after reviewing the plan; use --items <ids> or --all --yes.")
+        return 2
     res = consent_mod.approve_plan(a.plan, items=(a.items or "").split(",") if a.items else None,
                                    approve_all=bool(a.all), by=getattr(a, "by", None) or "user")
     if a.json:
@@ -425,7 +430,7 @@ def cmd_apply_plan(a):
 
 
 def cmd_rollback_plan(a):
-    res = apply_mod.rollback_plan(a.plan, yes=bool(a.yes))
+    res = apply_mod.rollback_plan(a.plan, yes=bool(a.yes), force=bool(getattr(a, "force", False)))
     if a.json:
         _print(res, True)
     else:
@@ -520,6 +525,19 @@ def cmd_guard(a):
     if getattr(a, "list_tombstones", False):
         print(json.dumps(guard_mod.load_tombstones(), indent=2, ensure_ascii=False))
         return 0
+    if getattr(a, "list_archive", False):
+        print(json.dumps(guard_mod.list_archive(), indent=2, ensure_ascii=False))
+        return 0
+    if getattr(a, "restore", None):
+        res = guard_mod.restore_archive(a.restore, dest=getattr(a, "restore_dest", None),
+                                        yes=bool(getattr(a, "yes", False)))
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return 0 if res.get("ok") else 2
+    if getattr(a, "install_timer", False):
+        res = guard_mod.sync_timer(yes=bool(getattr(a, "yes", False)),
+                                   interval_minutes=getattr(a, "interval_minutes", 2) or 2)
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return 0 if (res.get("systemd_ok") or not getattr(a, "yes", False)) else 1
     res = guard_mod.guard(enforce=bool(getattr(a, "enforce", False)))
     print(json.dumps(res, indent=2, ensure_ascii=False))
     return 0
@@ -580,7 +598,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("status"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_status)
     p = sub.add_parser("quota"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_quota)
     p = sub.add_parser("backup"); p.add_argument("--include", action="append", default=[]); p.set_defaults(func=cmd_backup)
-    p = sub.add_parser("rollback"); p.add_argument("--backup-dir"); p.add_argument("--target-prefix"); p.add_argument("--dry-run", action="store_true"); p.set_defaults(func=cmd_rollback)
+    p = sub.add_parser("rollback"); p.add_argument("--backup-dir"); p.add_argument("--target-prefix"); p.add_argument("--dry-run", action="store_true"); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_rollback)
     p = sub.add_parser("validate"); p.add_argument("profile"); p.set_defaults(func=cmd_validate)
     p = sub.add_parser("install"); p.add_argument("--profile", default="observe"); p.add_argument("--local-profile"); p.add_argument("--use-local", action="store_true"); p.add_argument("--from-saved-profile", action="store_true"); p.add_argument("--yes", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_install, use_local=False, local_profile=None, from_saved_profile=False)
     p = sub.add_parser("apply-local"); p.add_argument("--local-profile"); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_apply_local)
@@ -592,15 +610,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("updates"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_updates)
     p = sub.add_parser("diagnostics"); p.add_argument("--days", type=int, default=14); p.add_argument("--json", action="store_true"); p.add_argument("--save"); p.set_defaults(func=cmd_diagnostics)
     p = sub.add_parser("audit"); p.add_argument("--json", action="store_true"); p.add_argument("--save"); p.set_defaults(func=cmd_audit)
-    p = sub.add_parser("guard"); p.add_argument("--enforce", action="store_true"); p.add_argument("--list-tombstones", action="store_true"); p.set_defaults(func=cmd_guard)
+    p = sub.add_parser("guard"); p.add_argument("--enforce", action="store_true"); p.add_argument("--list-tombstones", action="store_true"); p.add_argument("--install-timer", action="store_true"); p.add_argument("--yes", action="store_true"); p.add_argument("--interval-minutes", type=int, default=2); p.add_argument("--restore"); p.add_argument("--restore-dest"); p.add_argument("--list-archive", action="store_true"); p.set_defaults(func=cmd_guard)
     p = sub.add_parser("capabilities"); p.add_argument("action", choices=["search", "show", "mcp-list", "mcp-inspect", "mcp-call", "mcp-catalog"]); p.add_argument("query", nargs="?"); p.add_argument("--name"); p.add_argument("--limit", type=int, default=5); p.add_argument("--command"); p.add_argument("--tool"); p.add_argument("--args", default="{}"); p.add_argument("--timeout", type=int, default=30); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_capabilities)
     p = sub.add_parser("adapters"); p.add_argument("action", nargs="?", default="list", choices=["list", "detect"]); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_adapters)
     p = sub.add_parser("adopt"); p.add_argument("--agent", default="auto"); p.add_argument("--home"); p.add_argument("--root"); p.add_argument("--tier", type=int, default=2); p.add_argument("--days", type=int, default=14); p.add_argument("--include-quarantine", action="store_true"); p.add_argument("--format", choices=["md", "json"], default="md"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_adopt)
     p = sub.add_parser("scan"); p.add_argument("--agent", default="auto"); p.add_argument("--home"); p.add_argument("--root"); p.add_argument("--days", type=int, default=14); p.add_argument("--json", action="store_true"); p.add_argument("--save"); p.set_defaults(func=cmd_scan)
     p = sub.add_parser("propose"); p.add_argument("--agent", default="auto"); p.add_argument("--home"); p.add_argument("--root"); p.add_argument("--tier", type=int, default=2); p.add_argument("--days", type=int, default=14); p.add_argument("--include-quarantine", action="store_true"); p.add_argument("--format", choices=["md", "json"], default="md"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_propose)
-    p = sub.add_parser("approve-plan"); p.add_argument("plan"); p.add_argument("--items", default=""); p.add_argument("--all", action="store_true"); p.add_argument("--by", default="user"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_approve_plan)
+    p = sub.add_parser("approve-plan"); p.add_argument("plan"); p.add_argument("--items", default=""); p.add_argument("--all", action="store_true"); p.add_argument("--yes", action="store_true"); p.add_argument("--by", default="user"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_approve_plan)
     p = sub.add_parser("apply-plan"); p.add_argument("plan"); p.add_argument("--yes", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_apply_plan)
-    p = sub.add_parser("rollback-plan"); p.add_argument("plan"); p.add_argument("--yes", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_rollback_plan)
+    p = sub.add_parser("rollback-plan"); p.add_argument("plan"); p.add_argument("--yes", action="store_true"); p.add_argument("--force", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_rollback_plan)
     p = sub.add_parser("verify-plan"); p.add_argument("plan"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_verify_plan)
     p = sub.add_parser("skills"); p.add_argument("action", nargs="?", default="audit", choices=["audit", "propose"]); p.add_argument("--agent", default="auto"); p.add_argument("--home"); p.add_argument("--root"); p.add_argument("--days", type=int, default=14); p.add_argument("--tier", type=int, default=2); p.add_argument("--format", default="md"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_skills)
     p = sub.add_parser("admit"); p.add_argument("kind", choices=["skill", "instruction", "agent", "mcp", "plugin"]); p.add_argument("source"); p.add_argument("--name"); p.add_argument("--scope", default="global"); p.add_argument("--project"); p.add_argument("--no-review", action="store_true"); p.add_argument("--review-model"); p.add_argument("--timeout", type=int, default=90); p.add_argument("--yes", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_admit)

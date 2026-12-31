@@ -24,9 +24,11 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
+import sys
 from typing import Any
 
-from . import config, jsonc
+from . import audit, config, jsonc
 
 FALLBACK_MODEL_DEFAULT = "opencode-go/kimi-k3.2-flash"
 
@@ -101,8 +103,52 @@ def _backup_file(path: str, tag: str) -> str | None:
         return None
 
 
+def _hash_path(path: str) -> str:
+    h = hashlib.sha256()
+    if os.path.islink(path):
+        return hashlib.sha256(("link:" + os.readlink(path)).encode()).hexdigest()
+    if os.path.isfile(path):
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    entries = []
+    for dp, dn, fn in os.walk(path, followlinks=False):
+        dn[:] = sorted(d for d in dn if not os.path.islink(os.path.join(dp, d)))
+        for n in sorted(fn):
+            p = os.path.join(dp, n)
+            rel = os.path.relpath(p, path)
+            if os.path.islink(p):
+                entries.append((rel + "->" + os.readlink(p), "link"))
+            else:
+                try:
+                    with open(p, "rb") as f:
+                        data = f.read()
+                    entries.append((rel, hashlib.sha256(data).hexdigest()))
+                except OSError:
+                    pass
+    for k, v in sorted(entries, key=lambda x: x[0]):
+        h.update((k + "\0" + v + "\n").encode())
+    return h.hexdigest()
+
+
+def _moves_log() -> str:
+    return os.path.join(_guard_archive_root(), "moves.jsonl")
+
+
+def _append_move(rec: dict) -> None:
+    try:
+        lp = _moves_log()
+        with open(lp, "a") as f:
+            f.write(json.dumps({"ts": _now(), **rec}, ensure_ascii=False) + "\n")
+        os.chmod(lp, 0o600)
+    except OSError:
+        pass
+
+
 def _trash_path(path: str, home: str) -> str | None:
     """Move a removed item into the private guard archive instead of deleting it."""
+    h = _hash_path(path) if os.path.lexists(path) else None
     try:
         root = os.path.join(_guard_archive_root(), f"{_stamp()}-items")
         os.makedirs(root, mode=0o700, exist_ok=True)
@@ -120,6 +166,9 @@ def _trash_path(path: str, home: str) -> str | None:
                 dst = f"{base}.{n}"
                 n += 1
         shutil.move(path, dst)
+        _append_move({"status": "archived", "original_path": os.path.abspath(path),
+                      "archived_path": os.path.abspath(dst), "sha256": h})
+        audit.log("guard-archive", original_path=os.path.abspath(path), archived_path=os.path.abspath(dst))
         return dst
     except OSError as e:
         _log("error", f"could not archive {path}: {e}")
@@ -145,9 +194,124 @@ def _is_hub_link(p: str) -> bool:
         return False
 
 
-def _slug_name(x: str) -> str:
-    import re
-    return re.sub(r"[^a-z0-9._-]+", "-", str(x).lower()).strip("-")[:60]
+def list_archive() -> list[dict]:
+    """Active (not-yet-restored) archived items, newest last."""
+    lp = _moves_log()
+    records: list[dict] = []
+    if os.path.isfile(lp):
+        with open(lp, errors="ignore") as f:
+            for line in f:
+                try:
+                    records.append(json.loads(line))
+                except Exception:
+                    continue
+    restored_srcs = {r.get("archived_from") for r in records if r.get("status") == "restored"}
+    return [r for r in records if r.get("status") == "archived"
+            and r.get("archived_path") not in restored_srcs
+            and os.path.lexists(r.get("archived_path") or "")]
+
+
+def restore_archive(identifier: str, dest: str | None = None, yes: bool = False) -> dict:
+    """Restore an archived item by original path or archived path.
+
+    Never overwrites an existing destination. Verifies archive checksum and
+    path containment before restoring. Dry-run unless yes=True.
+    """
+    id_abs = os.path.abspath(os.path.expanduser(identifier))
+    candidates = [r for r in reversed(list_archive())
+                  if os.path.abspath(r.get("original_path") or "") == id_abs
+                  or os.path.abspath(r.get("archived_path") or "") == id_abs]
+    if not candidates:
+        return {"ok": False, "error": "no active archived item matches identifier", "identifier": identifier}
+    rec = candidates[0]
+    archived = rec["archived_path"]
+    target = os.path.abspath(os.path.expanduser(dest or rec["original_path"]))
+    root_real = os.path.realpath(_guard_archive_root())
+    src_real = os.path.realpath(archived)
+    if src_real != root_real and not src_real.startswith(root_real + os.sep):
+        return {"ok": False, "error": "archive path outside guard-archive root; refusing"}
+    cur_hash = _hash_path(archived)
+    if rec.get("sha256") and cur_hash != rec["sha256"]:
+        return {"ok": False, "error": "archive checksum mismatch; refusing unverified archive"}
+    if os.path.lexists(target):
+        return {"ok": False, "error": "destination already exists; refusing to overwrite user data",
+                "target": target, "archived_path": archived}
+    if not yes:
+        return {"ok": True, "dry_run": True, "would_restore": {"from": archived, "to": target, "sha256": cur_hash}}
+    os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+    shutil.move(archived, target)
+    _append_move({"status": "restored", "archived_from": archived, "restored_to": target,
+                  "original_record_sha256": rec.get("sha256")})
+    _log("restore-archive", f"{archived} -> {target}")
+    audit.log("guard-restore", restored_from=archived, restored_to=target)
+    return {"ok": True, "dry_run": False, "restored_from": archived, "restored_to": target}
+
+
+def unit_paths() -> tuple[str, str]:
+    udir = os.path.join(os.path.expanduser("~"), ".config", "systemd", "user")
+    return os.path.join(udir, "tokensaver-guard.service"), os.path.join(udir, "tokensaver-guard.timer")
+
+
+def _timer_unit_text(interval_minutes: int = 2) -> tuple[str, str]:
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    bin_path = os.path.join(repo_root, "bin", "tokensaver")
+    if os.path.isfile(bin_path) and os.access(bin_path, os.X_OK):
+        exec_start = f"{bin_path} guard --enforce"
+    else:
+        exec_start = f"{sys.executable} -m tokensaver guard --enforce"
+    minutes = max(1, int(interval_minutes or 2))
+    service = (
+        "[Unit]\n"
+        "Description=AI Agent Token Saver admission and tombstone guard\n\n"
+        "[Service]\n"
+        "Type=oneshot\n"
+        f"WorkingDirectory={repo_root}\n"
+        f"ExecStart={exec_start}\n"
+    )
+    timer = (
+        "[Unit]\n"
+        f"Description=Run AI Agent Token Saver guard every {minutes} minutes\n\n"
+        "[Timer]\n"
+        "OnBootSec=1min\n"
+        f"OnUnitActiveSec={minutes}min\n"
+        "AccuracySec=15s\n"
+        "Unit=tokensaver-guard.service\n\n"
+        "[Install]\n"
+        "WantedBy=timers.target\n"
+    )
+    return service, timer
+
+
+def sync_timer(yes: bool = False, interval_minutes: int = 2) -> dict:
+    """Install/reconcile the systemd user timer; journal keeps stdout audit logs."""
+    s_path, t_path = unit_paths()
+    service, timer = _timer_unit_text(interval_minutes)
+    out = {"status": "dry-run" if not yes else "applied", "service": s_path, "timer": t_path,
+           "interval_minutes": max(1, int(interval_minutes or 2)), "systemd_ok": False, "detail": ""}
+    if not yes:
+        return out
+    udir = os.path.dirname(s_path)
+    os.makedirs(udir, mode=0o700, exist_ok=True)
+    for p, content in ((s_path, service), (t_path, timer)):
+        tmp = p + ".tokensaver.tmp"
+        with open(tmp, "w") as f:
+            f.write(content)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, p)
+    try:
+        cmds = [["systemctl", "--user", "daemon-reload"],
+                ["systemctl", "--user", "enable", "tokensaver-guard.timer"],
+                ["systemctl", "--user", "restart", "tokensaver-guard.timer"]]
+        for c in cmds:
+            r = subprocess.run(c, capture_output=True, text=True, timeout=15)
+            if r.returncode != 0:
+                out["detail"] = (r.stderr or r.stdout or "systemctl failed").strip()
+                return out
+        out["systemd_ok"] = True
+        out["detail"] = "enabled and restarted"
+    except Exception as e:
+        out["detail"] = str(e)
+    return out
 
 
 def guard(enforce: bool = False, home: str | None = None) -> dict:
@@ -222,8 +386,8 @@ def guard(enforce: bool = False, home: str | None = None) -> dict:
                     text = jsonc.set_object_key(text, ["policies"], desired)
                     changed = True
                     file_report.append({"type": "admission-policy-sync", "path": cfg_file, "policies": len(desired)})
-        except Exception:
-            pass
+        except Exception as e:
+            _log("admission-policy-sync-error", str(e))
 
         if changed:
             jsonc.loads(text)
@@ -278,7 +442,7 @@ def guard(enforce: bool = False, home: str | None = None) -> dict:
         from . import admission as _adm
         for item in _adm.unapproved_project_skills():
             report.append({"type": "unapproved-project-skill", "path": item["path"],
-                           "project": item["project"]})
+                           "project": item["project"], "reason": item.get("reason")})
             _remove_entry(item["path"], home, "unapproved-project-skill", enforce)
     except Exception:
         pass

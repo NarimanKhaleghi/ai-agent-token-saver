@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased (2026-12-31 admission/L2 hardening)
+
+- OpenCode hard Admission via `permission.hook("evaluate")`: final deny overrides static `allow` rules for
+  unapproved skill reads/edits/shell access and admission-state tampering while keeping hash-verified approved
+  skill scripts/references and clean standalone `tokensaver admit` usable. Verified on a real isolated server.
+- Admission integrity: `installed_sha256` tree hashes verified in Python and plugin (parity-tested); scope/path
+  binding instead of name-only matching; policy sync errors raise loudly (fail-closed policy default); tampered
+  skills lose `skill.use` allow and are archived by guard; `save_registry` keeps `.bak`.
+- Guard: 2-minute timer (`guard --install-timer --yes`), journal + `guard.log` audit output, no `StandardOutput=null`;
+  doctor checks timer/ExecStart, unapproved project skills and approved-skill integrity.
+- L2: protects newest tool result unconditionally and older results only within both result/turn bound and token
+  budget; `pointerize_code` verified by `scripts/bench_long_turn.ts` (96.5% byte reduction on 7.46 MB fixture,
+  31/31 exact originals, deterministic repeat), wired into CI.
+- Non-OpenCode: metadata consistent (`support="file-level"`, `full_config_writable` only OpenCode,
+  `hooks_supported` on Claude/Codex); consent-gated `install_hooks` planner/apply/verify/rollback action installing
+  Claude Code PreToolUse admission + PostToolUse Bash stdout L1 (`hook_runner.py`) and Codex PreToolUse admission;
+  file-level apply/rollback tested for Claude Code, Codex, generic and OpenClaw; project instruction targets.
+- Data-safety, backup, consent and audit hardening:
+  - Snapshot rollback (`scripts/rollback.py`, `tokensaver rollback`, `rollback.sh`) is now PREVIEW-ONLY without
+    `--yes`, verifies manifest sidecar + every file/tree hash BEFORE touching any file, creates an undoable
+    pre-restore safety snapshot, merges directories instead of `rmtree` (preserving files added after backup) and
+    refuses overwriting directories with files or following symlinked subdirectories.
+  - `apply_profile` validates JSONC before backup/write and snapshots runtime plugin/instructions/profiles too;
+    runtime-only changes now apply/backup correctly even when config text is noop (fixed `noop` skip).
+  - `apply-plan` creates a full pre-apply safety backup and aborts on backup failure; `rollback-plan` refuses to
+    overwrite post-apply user edits without `--force` and saves a `rollback-safety/` copy even with `--force`; rollback
+    is idempotent. `sync_policies` backs up `registry.json` alongside config and validates JSONC before writing.
+  - Guard archives record hashes in `moves.jsonl` with `guard --restore` / `--list-archive` (no-overwrite, hash
+    verification, dry-run unless `--yes`). `approve-plan --all` requires `--yes`. Added secret-free `audit.py` log.
+- Tests: 71 Python + 11 Bun; deterministic long-turn CI gate; privacy scan clean.
+
 ## Unreleased (2026-12-31 enforcement pass)
 
 - L2 history CCR: budget protection by recent tool results (default 6) and recent tokens (default 32k) so
@@ -14,7 +45,7 @@
 - Universal adapters: non-OpenCode agents (Claude Code, Codex, OpenClaw, Hermes, ZCode, Zed, generic) get
   approved file-level skill description shortening and a marked concise-rules instruction block with backup,
   verify and rollback; MCP edits remain advisory/fail-closed.
-- Tests: 58 Python + 9 Bun; privacy scan clean.
+- Tests: 58 Python + 9 Bun (superseded by the 64 + 11 pass above); privacy scan clean.
 ## Unreleased (2026-12-31 universal self-optimization)
 
 - Root `SKILL.md` protocol + universal prompt + `pyproject.toml`.
