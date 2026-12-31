@@ -34,6 +34,16 @@ def verify_plan(plan_path: str) -> dict:
             dst = ch.get("quarantine_path")
             ok = bool(dst and os.path.exists(dst) and not os.path.exists(src))
             checks.append({"name": iid, "ok": ok, "detail": {"quarantined": dst, "original_exists": bool(src and os.path.exists(src))}})
+        elif action == "add_instruction_block":
+            path = ch.get("path")
+            ok = False
+            if path and os.path.isfile(path):
+                try:
+                    txt = open(path, errors="ignore").read()
+                    ok = "ai-agent-token-saver:start" in txt and "ai-agent-token-saver:end" in txt
+                except OSError:
+                    ok = False
+            checks.append({"name": iid, "ok": ok, "detail": path})
         elif action == "set_update_notify":
             path = ch.get("path")
             ok = False

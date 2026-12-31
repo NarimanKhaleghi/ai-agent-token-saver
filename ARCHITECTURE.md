@@ -65,9 +65,10 @@ previous owned entries first (preserving any user-modified ones), then applying 
 
 ## Universal adapter layer (self-optimization)
 
-- `tokensaver/adapters.py` detects agent environments and returns a read-only inventory; only OpenCode is
-  writable (managed backup/apply/rollback). Claude Code, Codex, OpenClaw, Hermes, ZCode, Zed and generic roots
-  are read-only/advisory with fixture tests.
+- `tokensaver/adapters.py` detects agent environments and returns a read-only inventory. OpenCode has full
+  plugin/policy/MCP/L1 automation; Claude Code, Codex, OpenClaw, Hermes, ZCode, Zed and generic roots support
+  approved file-level skill description shortening and marked concise-instruction block insertion with
+  backups/rollback (MCP edits stay advisory/fail-closed, covered by fixture tests).
 - `usage.py` attaches measured usage from OpenCode SQLite or JSONL transcripts; unavailable usage is labelled
   `unavailable` and never treated as unused.
 - `planner.py` builds SHA-256-integrity plans with per-item evidence, tier, risk, consequence and applicability.

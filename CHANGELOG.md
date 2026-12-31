@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (2026-12-31 enforcement pass)
+
+- L2 history CCR: budget protection by recent tool results (default 6) and recent tokens (default 32k) so
+  long single-user agent runs remain compactable; lossless exact-pointer code history (`pointerize_code`,
+  enabled in balanced/l2-only/lab, off in conservative); turn protection kept when >=2 user turns exist.
+  Metrics now record `msg_chars_after`, `l2_replaced`, `l2_saved_chars`, `l2_code_pointerized`,
+  `l2_protected_skipped`, `l1_shaped_total`, `l1_saved_chars_total`.
+- Capability Admission Gate: project-scope skills (`admit --scope project --project PATH`), in-place admission
+  of existing project skills, automatic policy sync on approval, guard discovers OpenCode project directories
+  (read-only SQLite) and archives unapproved `.opencode/skills/*` entries reversibly; doctor reports them;
+  always-on instructions forbid direct skill file creation/reading.
+- Universal adapters: non-OpenCode agents (Claude Code, Codex, OpenClaw, Hermes, ZCode, Zed, generic) get
+  approved file-level skill description shortening and a marked concise-rules instruction block with backup,
+  verify and rollback; MCP edits remain advisory/fail-closed.
+- Tests: 58 Python + 9 Bun; privacy scan clean.
 ## Unreleased (2026-12-31 universal self-optimization)
 
 - Root `SKILL.md` protocol + universal prompt + `pyproject.toml`.
@@ -8,7 +23,7 @@
 - Consent-first plan flow: `adopt`/`scan`/`propose` → `approve-plan` → `apply-plan` → `verify-plan` →
   `rollback-plan`; SHA-256 plan integrity, backups/quarantine, no auto-quarantine without explicit flag.
 - `skills audit`, bilingual README (EN/FA), bilingual self-contained GitHub Pages `docs/index.html`.
-- Tests: 57 Python + 8 Bun.
+- Tests: 58 Python + 9 Bun.
 
 ## Unreleased (2026-12-31 final pass)
 

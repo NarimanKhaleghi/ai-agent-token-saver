@@ -10,9 +10,10 @@ circuit breaker (default +35 percentage points, hard 90% rolling / 85% weekly).
   free-pool privacy/region/selection, guard safety, pre-existing ownership, fail-closed breaker, privacy scan,
   15-task real-repo manifest invariants, admission gate/quarantine/policies/review cache, pricing estimates,
   lazy capabilities skill index + ephemeral stdio MCP client).
-- `cd plugin && bun test ../tests/plugin_probe.test.ts`: 8 tests pass (metrics, L1 shaping for
+- `cd plugin && bun test ../tests/plugin_probe.test.ts`: 9 tests pass (metrics, L1 shaping for
   shell/execute/read/webfetch, free bypass, secret/code/YAML/HTML/line-numbered-code protection,
-  fail-closed public-helper privacy gate including tool-result pass-through, deterministic L2 + exact retrieval).
+  fail-closed public-helper privacy gate including tool-result pass-through, deterministic L2 + exact retrieval,
+  L2 budget protection inside a single long turn, lossless code pointerization with exact original retrieval).
 - `python3 scripts/check_privacy.py .`: clean.
 - All six built-in profiles + local profile validate; rolled install → delete runtime/config → `repair` →
   `uninstall` round-trip preserves user keys, comments and JSONC object equality on a disposable HOME.
@@ -64,9 +65,10 @@ circuit breaker (default +35 percentage points, hard 90% rolling / 85% weekly).
   unsafe/unknown writes are refused. Usage-unavailable items are labelled `review_unused`, **never auto-quarantined**
   (explicit `--include-quarantine` is required for quarantine actions).
 - Added `skills audit` for skill description/body footprint + usage recommendations.
-- Tests: 57 Python + 8 Bun (universal flow, guardrails, plan integrity, rollback, claude/codex/generic fixtures,
-  HTML/README bilingual checks). Docs: full bilingual README (EN/FA), single-page bilingual GitHub Pages site
-  `docs/index.html` (self-contained, theme/lang switch, real numbers, caveats), `docs/ADMISSION_GATE.md`.
+- Tests: 58 Python + 9 Bun (universal flow, guardrails, plan integrity, rollback, file-level apply/rollback for
+  Claude Code and generic fixtures, project-scope admission + guard quarantine, HTML/README bilingual checks).
+  Docs: full bilingual README (EN/FA), single-page bilingual GitHub Pages site `docs/index.html` (self-contained,
+  theme/lang switch, real numbers, caveats), `docs/ADMISSION_GATE.md`.
 
 ## Privacy gate checks
 

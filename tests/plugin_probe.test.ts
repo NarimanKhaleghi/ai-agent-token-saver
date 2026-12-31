@@ -8,6 +8,9 @@ process.env.TOKENSAVER_DATA_DIR = dataDir
 fs.mkdirSync(path.join(dataDir, "runtime/profiles"), { recursive: true })
 const profile = JSON.parse(fs.readFileSync(path.join(import.meta.dir, "..", "profiles", "balanced.json"), "utf8"))
 profile.plugin.observe_only = false
+profile.plugin.history_ccr.protect_recent_results = 1
+profile.plugin.history_ccr.protect_recent_tokens = 0
+profile.plugin.history_ccr.pointerize_code = true
 fs.writeFileSync(path.join(dataDir, "runtime/profiles/balanced.json"), JSON.stringify(profile))
 
 const mod = await import("../plugin/index.ts")
@@ -145,6 +148,31 @@ describe("plugin", () => {
     const tc: any = { tool: "read", status: "completed", sessionID: "ses_test", result: { content: code, metadata: {} } }
     hooks["tool:execute.after"](tc)
     expect(tc.result.content).toBe(code)
+  })
+
+  test("L2 budget pointerizes old code read with exact retrieval and metrics", () => {
+    const code = Array.from({ length: 300 }, (_, i) => `function fn${i}() { return ${i} }`).join("\n")
+    const recent = Array.from({ length: 300 }, (_, i) => `recent line ${i} ` + "q".repeat(60)).join("\n")
+    const mkTool = (val: string, id: string) => ({ role: "tool", content: [{ type: "tool-result", id, name: "read", result: { type: "text", value: val } }] })
+    const messages: any[] = [
+      { role: "user", content: [{ type: "text", text: "implement feature" }] },
+      { role: "assistant", content: [{ type: "tool-call", id: "c1", name: "read", input: { filePath: "src/a.ts" } }] },
+      mkTool(code, "c1"),
+      { role: "assistant", content: [{ type: "tool-call", id: "c2", name: "read", input: { filePath: "notes.txt" } }] },
+      mkTool(recent, "c2"),
+    ]
+    const ev: any = contextEvent(undefined, messages)
+    hooks["session:context"](ev)
+    const out = ev.messages as any[]
+    expect(out[2].content[0].result.value).toContain("[tokensaver: earlier tool result replaced")
+    expect(out[4].content[0].result.value).toBe(recent)
+    const p = out[2].content[0].result.value.match(/full: (\S+)/)![1]
+    expect(fs.readFileSync(p, "utf8")).toBe(code)
+    const lines = fs.readFileSync(path.join(dataDir, "metrics/requests.jsonl"), "utf8").trim().split("\n")
+    const rec = JSON.parse(lines[lines.length - 1])
+    expect(rec.l2_replaced).toBe(1)
+    expect(rec.l2_code_pointerized).toBe(1)
+    expect(rec.msg_chars_after).toBeLessThan(rec.msg_chars)
   })
 
   test("L2 history CCR replaces old large tool results deterministically and keeps recent", () => {

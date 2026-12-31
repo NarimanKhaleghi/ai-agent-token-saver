@@ -10,7 +10,7 @@ from typing import Any
 
 from . import config, consent, jsonc, planner
 
-SUPPORTED = {"shorten_description", "quarantine", "set_update_notify"}
+SUPPORTED = {"shorten_description", "quarantine", "set_update_notify", "add_instruction_block"}
 
 
 def _now() -> str:
@@ -55,7 +55,7 @@ def _shorten_description_content(text: str, proposed: str) -> str:
     if end < 0:
         raise ValueError("SKILL.md frontmatter is unterminated")
     fm = text[3:end]
-    body = text[end:]
+    body = text[end + 4:]
     lines = fm.splitlines()
     new_lines = []
     replaced = False
@@ -68,25 +68,27 @@ def _shorten_description_content(text: str, proposed: str) -> str:
     if not replaced:
         lines.insert(0, f"description: {proposed}")
         new_lines = lines
-    return "---\n" + "\n".join(new_lines) + "\n---" + body
+    return "---\n" + "\n".join(new_lines) + "\n---\n" + body.lstrip("\n")
 
 
-def _safe_skill_path(scan: dict, path: str) -> bool:
-    """Allow edits/quarantine only inside known scan roots/config skills dirs."""
+def _path_allowed(plan: dict, path: str) -> bool:
     rp = os.path.realpath(path)
-    roots = [config.opencode_config_dir(), config.runtime_dir(),
-             os.path.join(config.home(), ".config", "opencode")]
-    for it in scan.get("skills", []):
-        p = it.get("path")
-        if p:
-            roots.append(os.path.dirname(os.path.dirname(p)))
+    roots = [os.path.realpath(r) for r in (plan.get("safe_roots") or []) if r]
     for r in roots:
+        if r == os.sep:
+            return True
         try:
-            if os.path.commonpath([rp, os.path.realpath(r)]) == os.path.realpath(r):
+            if os.path.commonpath([rp, r]) == r:
                 return True
-        except Exception:
+        except ValueError:
             continue
     return False
+
+
+def _ensure_parents(path: str) -> None:
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, mode=0o700, exist_ok=True)
 
 
 def apply_plan(plan_path: str, yes: bool = False) -> dict:
@@ -109,9 +111,13 @@ def apply_plan(plan_path: str, yes: bool = False) -> dict:
             continue
         if it["kind"] == "skill":
             sp = _skill_md_from_item(it)
-            skill_dir = os.path.dirname(sp)
-            if not _safe_skill_path({"skills": []}, skill_dir):
-                out["errors"].append(f"{it['id']}: path outside allowed skills roots: {skill_dir}")
+            if not _path_allowed(plan, os.path.dirname(sp)):
+                out["errors"].append(f"{it['id']}: path outside approved plan roots: {sp}")
+                continue
+        elif it["action"] == "add_instruction_block":
+            target = (it.get("details") or {}).get("target") or it.get("path")
+            if not target or not _path_allowed(plan, target):
+                out["errors"].append(f"{it['id']}: instruction path outside approved plan roots")
                 continue
         if not yes:
             out["changes"].append({"item": it["id"], "action": it["action"], "would_apply": True})
@@ -140,6 +146,21 @@ def apply_plan(plan_path: str, yes: bool = False) -> dict:
                 out["changes"].append({"item": it["id"], "action": "quarantine",
                                        "original_path": skill_dir, "quarantine_path": dst,
                                        "applied_at": _now()})
+            elif it["action"] == "add_instruction_block":
+                target = (it.get("details") or {}).get("target") or it.get("path")
+                block = (it.get("details") or {}).get("block") or ""
+                if not target or "ai-agent-token-saver:start" not in block or "ai-agent-token-saver:end" not in block:
+                    raise ValueError("invalid instruction block")
+                existed = os.path.isfile(target)
+                old = open(target, errors="ignore").read() if existed else ""
+                if "ai-agent-token-saver:start" in old:
+                    raise ValueError("instruction block already present")
+                backup = _backup_file(plan, target) if existed else None
+                _ensure_parents(target)
+                new = (old.rstrip() + "\n\n" if old.strip() else "") + block + "\n"
+                _atomic_write(target, new)
+                out["changes"].append({"item": it["id"], "action": "add_instruction_block", "path": target,
+                                       "backup": backup, "created": not existed, "applied_at": _now()})
             elif it["action"] == "set_update_notify":
                 cfg_path = it.get("path") or config.primary_config_file()
                 with open(cfg_path) as f:
@@ -188,6 +209,19 @@ def rollback_plan(plan_path: str, yes: bool = False) -> dict:
                     raise FileNotFoundError("backup file missing")
                 _atomic_write(path, open(backup, errors="ignore").read())
                 out["restored"].append(ch.get("item"))
+            elif ch.get("action") == "add_instruction_block":
+                path = ch.get("path")
+                if not path or not os.path.isfile(path):
+                    raise FileNotFoundError("instruction file missing")
+                if ch.get("created"):
+                    os.remove(path)
+                    out["restored"].append(ch.get("item"))
+                else:
+                    backup = ch.get("backup")
+                    if not backup or not os.path.isfile(backup):
+                        raise FileNotFoundError("backup file missing")
+                    _atomic_write(path, open(backup, errors="ignore").read())
+                    out["restored"].append(ch.get("item"))
         except Exception as e:
             out["errors"].append(f"{ch.get('item')}: {type(e).__name__}: {str(e)[:160]}")
     if yes:

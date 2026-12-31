@@ -8,7 +8,7 @@ from typing import Any
 
 from . import planner
 
-ACTIONABLE = {"quarantine", "shorten_description", "set_update_notify", "remove_mcp", "install_instructions"}
+ACTIONABLE = {"quarantine", "shorten_description", "set_update_notify", "remove_mcp", "add_instruction_block"}
 
 
 def approve_plan(plan_path: str, items: list[str] | None = None, approve_all: bool = False,

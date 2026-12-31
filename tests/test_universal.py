@@ -167,9 +167,9 @@ class AdaptersTest(UniversalBase):
         sk = next(s for s in sc["skills"] if s["id"] == "claude-skill")
         self.assertEqual(sk["usage_calls"], 1)
         plan = planner.build_plan(sc, us, tier=2)
-        # non-writable adapter: actions must be advisory only
-        actionable = [it for it in plan["items"] if it.get("action") in consent.ACTIONABLE]
-        self.assertTrue(all(not it.get("applicable") for it in actionable))
+        # Claude adapter supports safe file-level skill/instruction actions, but not MCP config edits
+        mcp_actions = [it for it in plan["items"] if it.get("kind") == "mcp" and it.get("action") in consent.ACTIONABLE]
+        self.assertTrue(all(not it.get("applicable") for it in mcp_actions))
 
     def test_codex_and_agent_discovery_and_skills_audit(self):
         base = os.path.join(self.home, ".codex")
@@ -198,27 +198,34 @@ class AdaptersTest(UniversalBase):
         self.assertEqual(audit["agent"], "codex")
         self.assertIn("skills", audit)
 
-    def test_advisory_only_for_nonwritable_apply(self):
+    def test_claude_skill_and_instruction_apply_rollback(self):
         base = os.path.join(self.home, ".claude")
         os.makedirs(base, exist_ok=True)
         self.make_skill(base, "long", "y" * 260)
+        with open(os.path.join(base, "CLAUDE.md"), "w") as f:
+            f.write("Existing user rules.\n")
         sc, us, plan = planner.scan_and_plan("claude-code", home=self.home, tier=2)
         ppath = planner.save_plan(plan)
-        item = next((it for it in plan["items"] if it["action"] == "shorten_description"), None)
-        self.assertIsNotNone(item)
-        self.assertFalse(item["applicable"])
-        # even if a plan were approved, non-writable adapter must refuse
-        plan["approvals"][item["id"]] = {"approved_by": "test", "approved_at": "now"}
-        # bypass integrity for guardrail test by writing directly and using internal path? load_plan validates hash;
-        # build via consent approve would reject non-actionable? ACTIONABLE includes shorten, so approve works.
-        ppath = planner.save_plan(plan)
-        # note save_plan keeps approvals field; load_plan hash unaffected
-        consent.approve_plan(ppath, items=[item["id"]])
+        ids = [it["id"] for it in plan["items"] if it["action"] in ("shorten_description", "add_instruction_block")]
+        self.assertEqual(len(ids), 2, ids)
+        # nothing applied without approval
+        r0 = apply_plan.apply_plan(ppath, yes=True)
+        self.assertEqual(r0["changes"], [])
+        consent.approve_plan(ppath, items=ids)
         res = apply_plan.apply_plan(ppath, yes=True)
-        self.assertTrue(res["errors"])
-        self.assertIn("not writable", res["errors"][0])
-        self.assertIn("y" * 200, open(os.path.join(base, "skills", "long", "SKILL.md")).read())
-
+        self.assertEqual(res["errors"], [], res)
+        self.assertEqual(len(res["changes"]), 2)
+        skill_txt = open(os.path.join(base, "skills", "long", "SKILL.md")).read()
+        self.assertNotIn("y" * 240, skill_txt)
+        self.assertIn("# Body", skill_txt)
+        self.assertEqual(skill_txt.count("---"), 2)
+        self.assertIn("ai-agent-token-saver:start", open(os.path.join(base, "CLAUDE.md")).read())
+        self.assertIn("Existing user rules.", open(os.path.join(base, "CLAUDE.md")).read())
+        self.assertTrue(verify.verify_plan(ppath)["ok"])
+        rb = apply_plan.rollback_plan(ppath, yes=True)
+        self.assertEqual(rb["errors"], [], rb)
+        self.assertIn("Existing user rules.\n", open(os.path.join(base, "CLAUDE.md")).read())
+        self.assertNotIn("ai-agent-token-saver:start", open(os.path.join(base, "CLAUDE.md")).read())
 
 if __name__ == "__main__":
     unittest.main()

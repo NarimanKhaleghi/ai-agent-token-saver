@@ -108,6 +108,17 @@
             "store_retention_hours": {
               "type": "integer",
               "minimum": 1
+            },
+            "protect_recent_results": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "protect_recent_tokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "pointerize_code": {
+              "type": "boolean"
             }
           }
         }

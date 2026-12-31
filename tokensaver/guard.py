@@ -145,6 +145,11 @@ def _is_hub_link(p: str) -> bool:
         return False
 
 
+def _slug_name(x: str) -> str:
+    import re
+    return re.sub(r"[^a-z0-9._-]+", "-", str(x).lower()).strip("-")[:60]
+
+
 def guard(enforce: bool = False, home: str | None = None) -> dict:
     home = os.path.abspath(home or config.home())
     tb = load_tombstones()
@@ -267,6 +272,16 @@ def guard(enforce: bool = False, home: str | None = None) -> dict:
             continue
         report.append({"type": "removed-path", "path": p})
         _remove_entry(p, home, "removed-path", enforce)
+
+    # --- unapproved project skills in registered/OpenCode-known projects ---
+    try:
+        from . import admission as _adm
+        for item in _adm.unapproved_project_skills():
+            report.append({"type": "unapproved-project-skill", "path": item["path"],
+                           "project": item["project"]})
+            _remove_entry(item["path"], home, "unapproved-project-skill", enforce)
+    except Exception:
+        pass
 
     # --- stale AGENTS.md fingerprint guard --------------------------------
     stale = tb.get("stale_agents_md_sha256")

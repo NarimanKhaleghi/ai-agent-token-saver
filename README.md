@@ -31,7 +31,7 @@ Most token savers either shrink a prompt blindly or require trusting a proxy/gat
 | **Measured, not guessed** | Usage comes from real local logs/DB when available; otherwise the plan says `usage_unavailable` and does not treat unknown as unused. |
 | **Quality gate** | Changes are verified; paired A/B results are reported honestly, including noisy/inconclusive runs. |
 | **No credential access** | `auth.json`, `.env`, tokens and secrets are never read, printed or copied. |
-| **Portable** | One CLI + a standard `SKILL.md`; adapters for OpenCode (full write support), Claude Code/Codex and generic/other agents (read-only audit/advice). |
+| **Portable** | One CLI + a standard `SKILL.md`; adapters for OpenCode (full plugin/policy/MCP/L1), plus safe file-level skill/instruction optimization for Claude Code, Codex, OpenClaw, Hermes, ZCode, Zed and generic agents (backup + rollback). |
 | **Strong-model advice** | The Skill explicitly tells the agent to use its strongest model and highest reasoning for audit/planning, while daily work can stay cheap. |
 
 ---
@@ -49,7 +49,7 @@ full commands and raw methodology are in [`docs/RESULTS.md`](docs/RESULTS.md) an
 | **Concise/minimal-code rules** (2 paired runs, fixing a bug in `calc.py`; test file must stay unmodified) | output tokens mean 562; instructions 2,267 chars | output tokens mean 394.5; instructions 1,269 chars | **output -29.8%**; instructions **-44%** | 2/2 tests pass; small directional pilot |
 | **Real-repo 15-task suite** (5 read-only exact-answer tasks each in `opencode-hotkeys`, `research-os`, `tinyasr-obsidian-plugin`) | observe: 15/15, 211,104 total input | L1-only: 15/15, 218,078 total input | parity (no saving expected: small reads) | proves correctness/no regression; not a savings claim |
 | **Free helper isolation** | — | `system_chars=6481`, 3 tool schemas = 2,074 chars | — | when free quota hit HTTP 429, **no paid fallback** occurred |
-| **Unit/plugin/privacy gates** | — | **57 Python + 8 Bun tests** | — | privacy scan clean; CI green |
+| **Unit/plugin/privacy gates** | — | **58 Python + 9 Bun tests** | — | privacy scan clean; CI green |
 | **Fixed context cleanup (historical local measurement)** | old session 52,547 chars/request | fresh session 15,787–15,995 chars/request | **~-70% fixed prompt chars** | from local reports; re-measure with `tokensaver diagnostics` on your setup |
 
 ### What the tested scenarios actually are
@@ -145,7 +145,7 @@ python3 install.py --profile balanced --yes
 |---|---|---|
 | **Output discipline** | Always-on concise + minimal-code/planning rules; preserves exact code/errors/tests. | OpenCode profile instructions; guidance for other agents |
 | **Tool output (L1)** | Reversible compaction for large shell/execute/read/webfetch outputs; code/JSON/diff/YAML protected; exact original stored with SHA-256. | OpenCode plugin |
-| **History (L2)** | Deterministic pointer replacement for old large tool results (opt-in; cache tradeoffs documented). | OpenCode plugin |
+| **History (L2)** | Deterministic pointer replacement for old large tool results (opt-in; cache tradeoffs documented), plus budget protection (last results/tokens) and lossless exact-pointer code history in balanced/l2 profiles; metrics report replaced/saved/pointerized counts. | OpenCode plugin |
 | **Context & compaction** | `compaction` keep/buffer and `tool_output` limits; fixed-context audit; MCP/skill inventory. | OpenCode profiles |
 | **Skills** | Description vs body footprint, unused/duplicate review, lazy/on-demand loading, description shortening with explicit approval. | `tokensaver skills audit`, planner |
 | **MCP / capabilities** | Lazy capability catalog, ephemeral stdio MCP sessions, Admission Gate + policy allowlist. | `capabilities`, `admission` |
@@ -169,13 +169,16 @@ python3 install.py --profile balanced --yes
 | Agent | Detection | Usage evidence | Apply | Status |
 |---|---|---|---|---|
 | **OpenCode** | config + data dirs | local SQLite session/tool DB | full managed apply/rollback + policies | **Full (tested)** |
-| **Claude Code** | `~/.claude`, `CLAUDE_CONFIG_DIR`, `~/.claude.json` | JSONL transcripts when present | advisory/read-only (file formats not auto-edited) | Adapter + fixtures |
-| **Codex CLI** | `~/.codex`, `CODEX_HOME` | JSONL logs when present | advisory/read-only | Adapter + fixtures |
-| **OpenClaw / Hermes / ZCode / Zed** | env/path discovery or `--root` | JSONL logs if present | advisory/read-only | Discovery + fixtures |
-| **Generic** | `--root PATH` | unavailable unless logs found | advisory/read-only | Always available |
+| **Claude Code** | `~/.claude`, `CLAUDE_CONFIG_DIR`, `~/.claude.json` | JSONL transcripts when present | file-level skills/instruction block with backup/rollback; MCP edits advisory | Adapter + fixtures |
+| **Codex CLI** | `~/.codex`, `CODEX_HOME` | JSONL logs when present | file-level skills/instruction block with backup/rollback; MCP edits advisory | Adapter + fixtures |
+| **OpenClaw / Hermes / ZCode / Zed** | env/path discovery or `--root` | JSONL logs if present | file-level skills/instruction block (tested via fixtures); MCP advisory | Discovery + fixtures |
+| **Generic** | `--root PATH` | unavailable unless logs found | file-level skills/instruction block with backup/rollback | Always available |
 
-**Honesty note:** only the OpenCode adapter performs automatic writes in this release. Other adapters produce
-read-only inventories, usage evidence and plans; unsupported or unknown formats fail closed (no writes).
+**Honesty note:** every adapter supports safe **file-level** writes for approved skill description
+shortening/quarantine and inserting a marked concise-rules block into instruction files (all with backups and
+`rollback-plan`). Full plugin/L1/L2/MCP config/policy automation remains OpenCode-only; MCP edits and unknown
+config formats on other agents stay advisory/fail-closed. All adapters are read-only during scan/propose and
+require explicit item approval before any write.
 
 ---
 
@@ -195,7 +198,7 @@ All numbers below are from paired isolated runs; full methodology and raw report
   211,104 vs 218,078 total input (small QA reads do not trigger L1; parity check, not a savings claim).
 - **Helper context:** `system_chars=6481`, 3 tool schemas (2074 chars), free bypass + privacy gate tested; when
   the free tier hit its limit (HTTP 429), the system **did not fall back to a paid model**.
-- **Quality gates:** 57 Python unit tests + 8 Bun plugin tests pass; privacy scan clean; CI green.
+- **Quality gates:** 58 Python unit tests + 9 Bun plugin tests pass; privacy scan clean; CI green.
 
 What we do **not** claim: a universal percentage, quality preservation on every task, or that synthetic log
 results equal real-repo savings. Vendor claims (RTK, Headroom, Caveman/Ponytail papers) are labelled as such;
@@ -284,7 +287,7 @@ See [`SECURITY.md`](SECURITY.md), [`INVARIANTS.md`](INVARIANTS.md), [`docs/ADMIS
 
 ```bash
 python3 -m unittest discover -s tests -v     # 57 tests
-(cd plugin && bun test ../tests/plugin_probe.test.ts)  # 8 tests
+(cd plugin && bun test ../tests/plugin_probe.test.ts)  # 9 tests
 python3 scripts/check_privacy.py .
 ```
 
@@ -294,8 +297,8 @@ round-trip. Architecture and decisions: [`ARCHITECTURE.md`](ARCHITECTURE.md), [`
 
 ## Limitations / intentionally disabled
 
-- Only OpenCode has full write/apply support; other ad-hoc agents are read-only until their adapter has tested
-  write support.
+- OpenCode has full plugin/policy/MCP/L1 automation; all other adapters support safe file-level skill and
+  instruction-block apply with backups/rollback, while MCP config edits stay advisory until format-tested.
 - `warming` and changes to `compaction.background`/compaction model are not enabled without provider TTL and
   paired evidence.
 - External gateways/tools (RTK, Headroom, DCP, OmniRoute, SuperCompress, etc.) are not enabled live; prior

@@ -60,15 +60,17 @@ def validate_profile(p: dict) -> None:
     if "free_models_bypass" in trs and not isinstance(trs["free_models_bypass"], bool):
         fail("tool_result_shaping.free_models_bypass must be boolean")
     hc = plug["history_ccr"]
-    hc_allowed = {"enabled", "protect_recent_turns", "min_bytes", "max_summary_bytes", "store_retention_hours"}
+    hc_allowed = {"enabled", "protect_recent_turns", "protect_recent_results", "protect_recent_tokens", "pointerize_code", "min_bytes", "max_summary_bytes", "store_retention_hours"}
     if not isinstance(hc, dict) or "enabled" not in hc or not isinstance(hc["enabled"], bool):
         fail("plugin.history_ccr.enabled required boolean")
     if set(hc) - hc_allowed:
         fail(f"unknown history_ccr keys: {sorted(set(hc) - hc_allowed)}")
-    hc_mins = {"protect_recent_turns": 0, "min_bytes": 256, "max_summary_bytes": 128, "store_retention_hours": 1}
+    hc_mins = {"protect_recent_turns": 0, "protect_recent_results": 0, "protect_recent_tokens": 0, "min_bytes": 256, "max_summary_bytes": 128, "store_retention_hours": 1}
     for k, minimum in hc_mins.items():
         if k in hc and (not _is_int(hc[k]) or hc[k] < minimum):
             fail(f"history_ccr.{k} must be an integer >= {minimum}")
+    if "pointerize_code" in hc and not isinstance(hc["pointerize_code"], bool):
+        fail("history_ccr.pointerize_code must be boolean")
     cfg = p["config"]
     if not isinstance(cfg, dict):
         fail("config must be an object")

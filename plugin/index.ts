@@ -32,7 +32,10 @@ interface Profile {
     }
     history_ccr: {
       enabled: boolean
-      protect_recent_turns: number
+      protect_recent_turns?: number
+      protect_recent_results?: number
+      protect_recent_tokens?: number
+      pointerize_code?: boolean
       min_bytes: number
       max_summary_bytes: number
       store_retention_hours: number
@@ -459,6 +462,108 @@ export default Plugin.define({
           const r = String(m?.role ?? "?")
           roles[r] = (roles[r] ?? 0) + 1
         }
+
+        // L2 history CCR (budget-based protection; works inside long single-user turns too)
+        const hc = profile.plugin.history_ccr
+        let l2Replaced = 0
+        let l2SavedChars = 0
+        let l2ProtectedSkipped = 0
+        let l2CodePointerized = 0
+        if (!profile.plugin.observe_only && hc?.enabled && !free) {
+          const minBytes = hc.min_bytes ?? 4000
+          const protectRecent = Math.max(0, hc.protect_recent_results ?? 6)
+          const protectTokens = Math.max(0, hc.protect_recent_tokens ?? 32000)
+          const pointerizeCode = hc.pointerize_code === true
+          const protectKeys = new Set<string>()
+          // Turn-based protection applies only once enough user turns exist; a
+          // long single-user agent run must still be compactable via the recent
+          // result/token budget below.
+          const protectTurns = Math.max(0, hc.protect_recent_turns ?? 2)
+          let protectFrom = messages.length
+          if (protectTurns > 0) {
+            let userSeen = 0
+            for (let i = messages.length - 1; i >= 0; i--) {
+              if (messages[i]?.role === "user") {
+                userSeen++
+                if (userSeen === protectTurns) {
+                  protectFrom = i
+                  break
+                }
+              }
+            }
+          }
+          let seenResults = 0
+          let seenChars = 0
+          outer: for (let mi = messages.length - 1; mi >= 0; mi--) {
+            const msg = messages[mi]
+            if (!msg || msg.role !== "tool" || !Array.isArray(msg.content)) continue
+            for (let pi = msg.content.length - 1; pi >= 0; pi--) {
+              const part = msg.content[pi]
+              const res = part?.result
+              if (!part || part.type !== "tool-result" || !res || res.type !== "text" || typeof res.value !== "string") continue
+              const val = res.value
+              const bytes = Buffer.byteLength(val, "utf8")
+              const insideCount = seenResults < protectRecent
+              const insideTokenBudget = seenChars < protectTokens * 4
+              if (mi >= protectFrom || insideCount || insideTokenBudget) protectKeys.add(`${mi}:${pi}`)
+              seenResults++
+              seenChars += bytes
+              if (seenResults >= protectRecent && seenChars >= protectTokens * 4) break outer
+            }
+          }
+          const next = messages.slice()
+          let changed = false
+          for (let mi = 0; mi < messages.length; mi++) {
+            const msg = messages[mi]
+            if (!msg || msg.role !== "tool" || !Array.isArray(msg.content)) continue
+            let msgChanged = false
+            const newContent = msg.content.map((part: AnyRecord, pi: number) => {
+              try {
+                if (!part || part.type !== "tool-result") return part
+                if (protectKeys.has(`${mi}:${pi}`)) return part
+                const res = part.result
+                if (!res || res.type !== "text" || typeof res.value !== "string") return part
+                const val: string = res.value
+                if (val.startsWith("[tokensaver")) return part
+                if (Buffer.byteLength(val, "utf8") < minBytes) return part
+                if (SECRET_RE.test(val)) return part
+                const protectedContent = looksProtected(val)
+                if (protectedContent && !pointerizeCode) {
+                  l2ProtectedSkipped++
+                  return part
+                }
+                const h = sha256(val)
+                const file = storeOriginal(storeDir, h, val)
+                if (!file) {
+                  logError("history_ccr.store", "exact original could not be verified; skipping replacement")
+                  return part
+                }
+                const summary = pointerSummary(val, { max_summary_bytes: hc.max_summary_bytes ?? 1200 }, file, h)
+                if (summary.length >= val.length) return part
+                counters.ccr++
+                counters.savedChars += val.length - summary.length
+                l2Replaced++
+                l2SavedChars += val.length - summary.length
+                if (protectedContent) l2CodePointerized++
+                msgChanged = true
+                return { ...part, result: { ...res, value: summary } }
+              } catch (e) {
+                logError("history_ccr.part", e)
+                return part
+              }
+            })
+            if (msgChanged) {
+              next[mi] = { ...msg, content: newContent }
+              changed = true
+            }
+          }
+          if (changed) {
+            messages = next
+            event.messages = next
+          }
+        }
+        let msgBytesAfter = 0
+        for (const m of messages) msgBytesAfter += JSON.stringify(m).length
         recordMetrics({
           ts: new Date().toISOString(),
           sid: sha256(sid).slice(0, 10),
@@ -474,67 +579,16 @@ export default Plugin.define({
           msg_count: messages.length,
           msg_roles: roles,
           msg_chars: msgBytes,
+          msg_chars_after: msgBytesAfter,
+          l2_replaced: l2Replaced,
+          l2_saved_chars: l2SavedChars,
+          l2_code_pointerized: l2CodePointerized,
+          l2_protected_skipped: l2ProtectedSkipped,
+          l1_shaped_total: counters.shaped,
+          l1_saved_chars_total: counters.savedChars,
           privacy_redactions: privacyRedactions,
           privacy_blocked: privacyBlocked,
         })
-
-        // L2 history CCR
-        const hc = profile.plugin.history_ccr
-        if (profile.plugin.observe_only || !hc?.enabled || free) return
-        const minBytes = hc.min_bytes ?? 4000
-        const protectTurns = hc.protect_recent_turns ?? 2
-        let userSeen = 0
-        let protectFrom = messages.length
-        if (protectTurns > 0) {
-          for (let i = messages.length - 1; i >= 0; i--) {
-            if (messages[i]?.role === "user") {
-              userSeen++
-              if (userSeen === protectTurns) {
-                protectFrom = i
-                break
-              }
-            }
-          }
-          if (userSeen < protectTurns) protectFrom = 0
-        }
-        const next = messages.slice()
-        let changed = false
-        for (let mi = 0; mi < protectFrom; mi++) {
-          const msg = messages[mi]
-          if (!msg || msg.role !== "tool" || !Array.isArray(msg.content)) continue
-          let msgChanged = false
-          const newContent = msg.content.map((part: AnyRecord) => {
-            try {
-              if (!part || part.type !== "tool-result") return part
-              const res = part.result
-              if (!res || res.type !== "text" || typeof res.value !== "string") return part
-              const val: string = res.value
-              if (val.startsWith("[tokensaver")) return part
-              if (Buffer.byteLength(val, "utf8") < minBytes) return part
-              if (SECRET_RE.test(val) || looksProtected(val)) return part
-              const h = sha256(val)
-              const file = storeOriginal(storeDir, h, val)
-              if (!file) {
-                logError("history_ccr.store", "exact original could not be verified; skipping replacement")
-                return part
-              }
-              const summary = pointerSummary(val, { max_summary_bytes: hc.max_summary_bytes ?? 1200 }, file, h)
-              if (summary.length >= val.length) return part
-              counters.ccr++
-              counters.savedChars += val.length - summary.length
-              msgChanged = true
-              return { ...part, result: { ...res, value: summary } }
-            } catch (e) {
-              logError("history_ccr.part", e)
-              return part
-            }
-          })
-          if (msgChanged) {
-            next[mi] = { ...msg, content: newContent }
-            changed = true
-          }
-        }
-        if (changed) event.messages = next
       } catch (e) {
         logError("context", e)
       }

@@ -21,7 +21,10 @@
       "protect_recent_turns": 2,
       "min_bytes": 4000,
       "max_summary_bytes": 1000,
-      "store_retention_hours": 72
+      "store_retention_hours": 72,
+      "protect_recent_results": 6,
+      "protect_recent_tokens": 32000,
+      "pointerize_code": true
     }
   },
   "config": {

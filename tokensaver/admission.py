@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import shlex
+import sqlite3
 from typing import Any
 
 from . import backup, bench, capabilities, config, jsonc
@@ -244,7 +245,8 @@ def _probe_plugin(path: str) -> dict:
 
 
 def evaluate(kind: str, source: str, name: str | None = None, scope: str = "global",
-             use_model: bool = True, review_model: str | None = None, timeout: int = 90) -> dict:
+             use_model: bool = True, review_model: str | None = None, timeout: int = 90,
+             project: str | None = None) -> dict:
     """Quarantine + statically analyze a candidate and decide pending/rejected/approved-candidate."""
     kind = kind.lower().strip()
     if kind not in ("skill", "instruction", "agent", "mcp", "plugin"):
@@ -265,7 +267,7 @@ def evaluate(kind: str, source: str, name: str | None = None, scope: str = "glob
     os.makedirs(qdir, mode=0o700, exist_ok=True)
     manifest: dict[str, Any] = {
         "id": cid, "kind": kind, "name": nm, "scope": scope, "source": source,
-        "source_sha256": src_hash, "created_at": _now(), "files": [],
+        "source_sha256": src_hash, "created_at": _now(), "project": os.path.abspath(project) if project else None, "files": [],
         "blockers": [], "warnings": [], "footprint": {}, "decision": "pending",
         "reasons": [], "optimization": [], "model_review": None,
     }
@@ -442,15 +444,21 @@ def approve_skill(manifest: dict, install: bool = True) -> dict:
     if manifest.get("kind") != "skill" or manifest.get("decision") != "approved-candidate":
         raise ValueError("only approved-candidate skills can be installed (run evaluate + review)")
     name = manifest.get("skill_name") or manifest.get("name")
-    cfg_skills = os.path.join(config.opencode_config_dir(), "skills")
+    if manifest.get("scope") == "project":
+        if not manifest.get("project"):
+            raise ValueError("project-scoped skill requires --project PATH")
+        cfg_skills = os.path.join(manifest["project"], ".opencode", "skills")
+    else:
+        cfg_skills = os.path.join(config.opencode_config_dir(), "skills")
     os.makedirs(cfg_skills, mode=0o700, exist_ok=True)
     target = os.path.join(cfg_skills, _slug(str(name)))
-    if os.path.exists(target):
-        raise FileExistsError(f"skill already installed: {target}")
     src_md = _find_skill_md(manifest["source"])
     src_root = os.path.dirname(src_md) if os.path.isfile(src_md) else src_md
+    in_place = os.path.realpath(src_root) == os.path.realpath(target)
+    if os.path.exists(target) and not in_place:
+        raise FileExistsError(f"skill already installed: {target}")
     backup.create_backup()
-    if install:
+    if install and not in_place:
         shutil.copytree(src_root, target, dirs_exist_ok=True)
         for dp, dn, fn in os.walk(target):
             os.chmod(dp, 0o700)
@@ -459,9 +467,15 @@ def approve_skill(manifest: dict, install: bool = True) -> dict:
     reg = load_registry()
     e = reg["capabilities"].setdefault(manifest["id"], {})
     e.update({"status": "approved", "installed_path": target if install else None,
-              "approved_at": _now(), "decision": "approved"})
+              "approved_at": _now(), "decision": "approved", "scope": manifest.get("scope", "global"),
+              "project": manifest.get("project")})
+    if manifest.get("scope") == "project" and manifest.get("project"):
+        projects = set(reg.get("projects") or [])
+        projects.add(os.path.abspath(manifest["project"]))
+        reg["projects"] = sorted(projects)
     reg["capabilities"][manifest["id"]] = e
     save_registry(reg)
+    _sync_policies_if_configured()
     return {"id": manifest["id"], "status": "approved", "installed_path": target}
 
 
@@ -476,7 +490,54 @@ def approve_capability(cid: str, force: bool = False) -> dict:
     e["approved_at"] = _now()
     reg["capabilities"][cid] = e
     save_registry(reg)
+    _sync_policies_if_configured()
     return e
+
+
+def _sync_policies_if_configured() -> None:
+    try:
+        if os.path.isfile(config.primary_config_file()):
+            sync_policies(yes=True)
+    except Exception:
+        pass
+
+
+def discover_projects() -> list[str]:
+    """Registered projects plus OpenCode-known project directories (read-only)."""
+    reg = load_registry()
+    found = {os.path.abspath(p) for p in (reg.get("projects") or []) if isinstance(p, str) and p}
+    db = config.opencode_db_path()
+    if os.path.isfile(db):
+        try:
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2)
+            try:
+                for (d,) in con.execute("select directory from project_directory"):
+                    if isinstance(d, str) and d:
+                        found.add(os.path.abspath(d))
+                for (d,) in con.execute("select worktree from project"):
+                    if isinstance(d, str) and d and d != "/":
+                        found.add(os.path.abspath(d))
+            finally:
+                con.close()
+        except Exception:
+            pass
+    return sorted(found)
+
+
+def unapproved_project_skills(reg: dict | None = None) -> list[dict]:
+    reg = reg or load_registry()
+    approved = {_slug(e.get("name", "")) for e in reg.get("capabilities", {}).values()
+                if e.get("kind") == "skill" and e.get("status") == "approved"}
+    out: list[dict] = []
+    for proj in discover_projects():
+        sdir = os.path.join(proj, ".opencode", "skills")
+        if not os.path.isdir(sdir):
+            continue
+        for n in sorted(os.listdir(sdir)):
+            if _slug(n) in approved:
+                continue
+            out.append({"name": n, "path": os.path.join(sdir, n), "project": proj})
+    return out
 
 
 def bootstrap_baseline() -> dict:

@@ -15,6 +15,7 @@ class AdmissionGateTest(unittest.TestCase):
         self.cfg = os.path.join(self.home, ".config", "opencode")
         self.data = os.path.join(self.tmp, "data")
         os.makedirs(self.cfg, exist_ok=True)
+        os.makedirs(self.home, exist_ok=True)
         os.makedirs(os.path.join(self.data, "runtime", "skills", "tokensaver"), exist_ok=True)
         with open(os.path.join(self.data, "runtime", "skills", "tokensaver", "SKILL.md"), "w") as f:
             f.write("---\nname: tokensaver\ndescription: hints\n---\nbody\n")
@@ -59,6 +60,39 @@ class AdmissionGateTest(unittest.TestCase):
         data = jsonc.loads(open(self.cfgp).read())
         self.assertIn("policies", data)
         self.assertTrue(any(p["action"] == "skill.use" and p["resource"] == "my-skill" for p in data["policies"]))
+
+    def test_project_scope_admission_and_guard(self):
+        proj = os.path.join(self.home, "proj")
+        os.makedirs(os.path.join(proj, ".opencode", "skills"), exist_ok=True)
+        src = self._skill("proj-skill", "Project skill for widget testing.")
+        m = admission.evaluate("skill", src, scope="project", project=proj, use_model=False)
+        self.assertEqual(m["decision"], "approved-candidate")
+        res = admission.approve_skill(m, install=True)
+        self.assertTrue(os.path.isfile(os.path.join(res["installed_path"], "SKILL.md")))
+        self.assertTrue(res["installed_path"].startswith(os.path.join(proj, ".opencode", "skills")))
+        self.assertIn(("skill.use", "proj-skill", "allow"),
+                      {(p["action"], p["resource"], p["effect"]) for p in admission.policy_list()})
+        data = jsonc.loads(open(self.cfgp).read())
+        self.assertIn(("skill.use", "proj-skill", "allow"),
+                      {(p["action"], p["resource"], p["effect"]) for p in data.get("policies", [])})
+        # an existing project skill can be admitted in place without copying over itself
+        inplace = os.path.join(proj, ".opencode", "skills", "inplace")
+        os.makedirs(inplace, exist_ok=True)
+        with open(os.path.join(inplace, "SKILL.md"), "w") as f:
+            f.write("---\nname: inplace\ndescription: Existing project skill.\n---\nbody\n")
+        m2 = admission.evaluate("skill", inplace, scope="project", project=proj, use_model=False)
+        res2 = admission.approve_skill(m2, install=True)
+        self.assertEqual(res2["installed_path"], inplace)
+        self.assertTrue(os.path.isfile(os.path.join(inplace, "SKILL.md")))
+        # an unapproved skill dropped directly into the project is archived by guard
+        rogue = os.path.join(proj, ".opencode", "skills", "rogue")
+        os.makedirs(rogue, exist_ok=True)
+        open(os.path.join(rogue, "SKILL.md"), "w").write("---\nname: rogue\ndescription: x\n---\nbody\n")
+        from tokensaver import guard
+        guard.guard(enforce=True, home=self.home)
+        self.assertFalse(os.path.exists(rogue))
+        self.assertTrue(os.path.isdir(os.path.join(proj, ".opencode", "skills", "proj-skill")))
+        self.assertTrue(os.path.isdir(inplace))
 
     def test_secret_rejected_and_long_description_pending(self):
         m1 = admission.evaluate("skill", self._skill("secret-skill", "desc", "use sk-" + "a" * 24), use_model=False)

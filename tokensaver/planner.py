@@ -28,13 +28,40 @@ def _shorten(text: str, limit: int = 180) -> str:
     return (" ".join(out) or text[:limit]).rstrip(" ,;") + "…"
 
 
+CONCISE_BLOCK = """<!-- ai-agent-token-saver:start -->
+## Token discipline (managed by AI Agent Token Saver)
+- Answer directly: no preamble, no restating the request, no closing recap; keep progress notes to one short line between tool calls.
+- Never omit exact code, paths, line numbers, errors, test results, security warnings or required decisions.
+- Prefer the smallest correct patch; reuse existing/stdlib/native code; keep validation, permissions, error handling and tests intact.
+- Locate before reading (grep/rg then ranged reads); batch independent tool calls; never dump whole large files/logs.
+- Add/change skills, MCP or plugin configs only through an approved admission gate; never create/edit/read unapproved skill files directly via shell; never paste secrets or private data into free/public models.
+<!-- ai-agent-token-saver:end -->"""
+
+
+def _instruction_target(scan: dict) -> str | None:
+    if scan.get("agent") == "opencode":
+        return None
+    home = scan.get("home") or os.path.expanduser("~")
+    agent = scan.get("agent")
+    roots = scan.get("roots") or []
+    if agent == "claude-code":
+        return os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude"), "CLAUDE.md")
+    if agent == "codex":
+        return os.path.join(os.environ.get("CODEX_HOME") or os.path.join(home, ".codex"), "AGENTS.md")
+    root = roots[0] if roots else (scan.get("scanned_root") or home)
+    return os.path.join(root, "AGENTS.md")
+
+
 def _item(scan: dict, **kw: Any) -> dict:
+    applicable_override = kw.pop("applicable", None)
+    supported = bool(kw.get("supported", False))
+    applicable = supported if applicable_override is None else bool(applicable_override)
     base = {
         "id": kw["id"], "kind": kw["kind"], "action": kw["action"], "name": kw.get("name"),
         "path": kw.get("path"), "tier": kw.get("tier", 2), "risk": kw.get("risk", "low"),
         "reversible": True, "requires_user_approval": True,
-        "applicable": bool(scan.get("writable", False) and kw.get("supported", False)),
-        "supported": bool(kw.get("supported", False)),
+        "applicable": applicable,
+        "supported": supported,
         "evidence": kw.get("evidence", {}), "estimated_savings": kw.get("estimated_savings", {}),
         "consequence": kw.get("consequence", ""), "reason": kw.get("reason", ""),
         "details": kw.get("details", {}),
@@ -124,6 +151,23 @@ def build_plan(scan: dict, usage: dict, tier: int = 2, days: int = 14, include_q
                            evidence={"current": settings.get("update")},
                            consequence="Changes OpenCode update policy to notify instead of silently upgrading; backup is created first.",
                            reason="Prevents surprise upgrades from changing prompt/tool behavior."))
+    if scan.get("agent") != "opencode":
+        target = _instruction_target(scan)
+        if target:
+            current = ""
+            try:
+                if os.path.isfile(target):
+                    current = open(target, errors="ignore").read()
+            except OSError:
+                pass
+            if "ai-agent-token-saver:start" not in current:
+                items.append(_item(scan, id="instruction:add-concise-block", kind="instruction",
+                                   action="add_instruction_block", name="concise-block", path=target, tier=1,
+                                   risk="low", supported=True, evidence={"target": target, "exists": os.path.isfile(target),
+                                                                           "current_chars": len(current)},
+                                   consequence="A small marked block of concise/minimal-code rules is appended to the instruction file (backup created; rollback restores). Existing instructions are preserved.",
+                                   reason="Agent has no managed concise-rule block yet; output/reasoning overhead can be reduced.",
+                                   details={"block": CONCISE_BLOCK, "target": target}))
     # Keep only items at or below requested tier (info tier 0 always included)
     selected = [it for it in items if int(it.get("tier", 0)) <= int(tier)]
     counts: dict[str, int] = {}
@@ -141,6 +185,7 @@ def build_plan(scan: dict, usage: dict, tier: int = 2, days: int = 14, include_q
                     "agents": len(scan.get("agents", [])), "commands": len(scan.get("commands", [])),
                     "actions": counts},
         "items": selected,
+        "safe_roots": sorted({os.path.realpath(x) for x in (list(scan.get("roots") or []) + [scan.get("scanned_root"), scan.get("home")]) if x}),
         "approvals": {},
         "guardrails": [
             "No change is applied without explicit approval of each item.",
@@ -149,7 +194,7 @@ def build_plan(scan: dict, usage: dict, tier: int = 2, days: int = 14, include_q
             "Non-writable adapters produce advisory-only plans.",
         ],
     }
-    canonical = json.dumps({k: plan[k] for k in ("agent", "tier", "items")}, sort_keys=True, ensure_ascii=False).encode()
+    canonical = json.dumps({k: plan[k] for k in ("agent", "tier", "items", "safe_roots")}, sort_keys=True, ensure_ascii=False).encode()
     plan["plan_id"] = hashlib.sha256(canonical).hexdigest()[:16]
     plan["plan_sha256"] = hashlib.sha256(canonical).hexdigest()
     return plan
@@ -187,7 +232,7 @@ def load_plan(path: str) -> dict:
         d = json.load(f)
     if not isinstance(d, dict) or "items" not in d or "plan_sha256" not in d:
         raise ValueError("invalid plan file")
-    canonical = json.dumps({k: d.get(k) for k in ("agent", "tier", "items")}, sort_keys=True, ensure_ascii=False).encode()
+    canonical = json.dumps({k: d.get(k) for k in ("agent", "tier", "items", "safe_roots")}, sort_keys=True, ensure_ascii=False).encode()
     if hashlib.sha256(canonical).hexdigest() != d["plan_sha256"]:
         raise ValueError("plan integrity check failed (items were modified after creation)")
     return d

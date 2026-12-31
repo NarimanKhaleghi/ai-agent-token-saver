@@ -134,6 +134,9 @@ def run() -> dict:
                 present = [x for x in (data.get("policies") or []) if isinstance(x, dict)]
                 synced = any(x.get("action") == "skill.use" and x.get("resource") == "*" and x.get("effect") == "deny" for x in present)
                 _check(checks, "admission_policy_synced", synced, {"policy_count": len(present)}, critical=False)
+            unapproved = admission.unapproved_project_skills(reg)
+            _check(checks, "unapproved_project_skills", not unapproved,
+                   {"count": len(unapproved), "paths": [x["path"] for x in unapproved][:20]}, critical=False)
         except Exception as e:
             _check(checks, "admission_policies", False, str(e), critical=False)
 

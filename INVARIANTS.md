@@ -11,14 +11,21 @@ tokens.
 - `cache` / cache hints (`CacheHint`, `cache_control`) and part order remain intact; L2 replacement depends
   only on original content bytes so it is stable across turns.
 - Images/media parts are never touched.
-- The current user task, acceptance criteria and recent protected turns (default 2 user turns) are never
-  rewritten by history CCR.
+- The current user task, acceptance criteria, recent protected turns (when >=2 user turns exist), the last
+  `protect_recent_results` tool results (default 6) and at least `protect_recent_tokens` recent tool-result
+  tokens (default 32k chars/4) are never rewritten by history CCR.
 - L1 changes only the visible tool result, and only when a byte-exact original is saved and referenced.
+- L2 code pointerization is lossless redirection only: old tool results larger than `min_bytes` may be
+  replaced by an exact pointer (`sha256`, bytes, lines, full exact file path) when `pointerize_code` is true.
+  Plain `conservative` profile keeps it off; the original bytes are always retrievable and verified.
 
-## Content protection (never compacted)
+## Content protection (never compacted or lossy-summarized)
 
-- Source code blocks, `diff --git` patches, valid JSON payloads.
+- Source code blocks, `diff --git` patches, valid JSON payloads are never lossy-compressed or edited; only
+  L2 historical exact-pointer replacement may redirect old tool results to byte-identical stored originals.
 - Structured tool schemas, tool call inputs, system/developer instructions.
+- Secrets are never pointerized or stored: secret-like patterns cause compaction to be skipped entirely.
+- Media/image parts and reasoning blocks are never altered.
 - Secret-like patterns (`sk-...`, `ghp_...`, `AKIA...`, `Bearer ...`, private key headers, `AIza...`,
   `xox?-...`): compaction is skipped entirely, the material is not copied to the local store.
 - Small outputs: below `min_bytes` / `min_lines` thresholds nothing happens.

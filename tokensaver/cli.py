@@ -464,6 +464,7 @@ def cmd_admit(a):
         use_model=not getattr(a, "no_review", False),
         review_model=getattr(a, "review_model", None) or None,
         timeout=getattr(a, "timeout", 90) or 90,
+        project=getattr(a, "project", None) or None,
     )
     out = {k: man.get(k) for k in ("id", "kind", "name", "scope", "decision", "reasons", "blockers",
                                    "warnings", "footprint", "optimization", "source_sha256")}
@@ -602,7 +603,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("rollback-plan"); p.add_argument("plan"); p.add_argument("--yes", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_rollback_plan)
     p = sub.add_parser("verify-plan"); p.add_argument("plan"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_verify_plan)
     p = sub.add_parser("skills"); p.add_argument("action", nargs="?", default="audit", choices=["audit", "propose"]); p.add_argument("--agent", default="auto"); p.add_argument("--home"); p.add_argument("--root"); p.add_argument("--days", type=int, default=14); p.add_argument("--tier", type=int, default=2); p.add_argument("--format", default="md"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_skills)
-    p = sub.add_parser("admit"); p.add_argument("kind", choices=["skill", "instruction", "agent", "mcp", "plugin"]); p.add_argument("source"); p.add_argument("--name"); p.add_argument("--scope", default="global"); p.add_argument("--no-review", action="store_true"); p.add_argument("--review-model"); p.add_argument("--timeout", type=int, default=90); p.add_argument("--yes", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_admit)
+    p = sub.add_parser("admit"); p.add_argument("kind", choices=["skill", "instruction", "agent", "mcp", "plugin"]); p.add_argument("source"); p.add_argument("--name"); p.add_argument("--scope", default="global"); p.add_argument("--project"); p.add_argument("--no-review", action="store_true"); p.add_argument("--review-model"); p.add_argument("--timeout", type=int, default=90); p.add_argument("--yes", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_admit)
     p = sub.add_parser("admission"); p.add_argument("action", nargs="?", default="status", choices=["status", "sync-policies", "approve"]); p.add_argument("id", nargs="?"); p.add_argument("--yes", action="store_true"); p.add_argument("--force", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_admission)
     p = sub.add_parser("doctor"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_doctor)
     p = sub.add_parser("bypass"); p.add_argument("action", choices=["on", "off"]); p.add_argument("--yes", action="store_true"); p.set_defaults(func=cmd_bypass)

@@ -27,7 +27,7 @@ AI Agent Token Saver یک ابزار و پروتکل **خودبهینه‌ساز
 | **اندازه‌گیری، نه حدس** | استفاده از لاگ/دیتابیس واقعی؛ اگر داده نبود `usage_unavailable` علامت می‌خورد و «بی‌استفاده» فرض نمی‌شود. |
 | **گیت کیفیت** | تغییرات verify می‌شوند؛ نتایج A/B صادقانه (شامل نویز/شکست) گزارش می‌شوند. |
 | **بدون دسترسی به کلیدها** | `auth.json`، `.env`، توکن‌ها و secrets هرگز خوانده/چاپ/کپی نمی‌شوند. |
-| **قابل استفاده برای هر ایجنت** | یک CLI + یک `SKILL.md` استاندارد؛ adapter اوپن‌کد کامل (نوشتن)، Claude Code/Codex/سایرین اسکن و مشاوره. |
+| **قابل استفاده برای هر ایجنت** | یک CLI + یک `SKILL.md` استاندارد؛ OpenCode اتوماسیون کامل؛ Claude Code/Codex/OpenClaw/Hermes/ZCode/Zed/generic بهینه‌سازی فایل‌محور ایمن اسکیل/instruction با backup و rollback. |
 | **راهنمای مدل قوی** | Skill صریحاً می‌گوید مرحلهٔ اسکن/تحلیل/تصمیم با قوی‌ترین مدل و بالاترین reasoning انجام شود. |
 
 ---
@@ -44,7 +44,7 @@ AI Agent Token Saver یک ابزار و پروتکل **خودبهینه‌ساز
 | **قواعد مختصر/کد کمینه** (۲ اجرای جفت، رفع باگ `calc.py`؛ تست‌ها دست‌نخورده) | میانگین output: ۵۶۲؛ instructions: ۲٬۲۶۷ کاراکتر | میانگین output: ۳۹۴.۵؛ instructions: ۱٬۲۶۹ کاراکتر | **output -29.8%**؛ instructions **-44%** | تست‌ها ۲/۲ پاس؛ pilot کوچک جهت‌نما |
 | **۱۵ تسک واقعی** (۵ تسک exact-answer در هرکدام از `opencode-hotkeys`، `research-os`، `tinyasr-obsidian-plugin`) | observe: 15/15، 211,104 ورودی کل | l1-only: 15/15، 218,078 ورودی کل | برابری (خواندن‌های کوچک، انتظار صرفه‌جویی نبود) | اثبات عدم افت کیفیت؛ ادعای صرفه‌جویی نیست |
 | **Helper رایگان** | — | `system_chars=6481`، ۳ tool schema = 2074 کاراکتر | — | در خطای ۴۲۹ سهمیهٔ رایگان، **هیچ fallback پولی رخ نداد** |
-| **تست‌ها/ایمنی** | — | **۵۷ تست Python + ۸ تست Bun** | — | privacy scan پاک؛ CI سبز |
+| **تست‌ها/ایمنی** | — | **۵۸ تست Python + ۹ تست Bun** | — | privacy scan پاک؛ CI سبز |
 | **پاک‌سازی context ثابت (اندازه‌گیری محلی تاریخی)** | session قدیمی 52,547 کاراکتر/request | session جدید 15,787–15,995 کاراکتر/request | **~-70% کاراکتر ثابت** | از گزارش‌های محلی؛ با `tokensaver diagnostics` دوباره بسنج |
 
 ### سناریوهای تست‌شده دقیقاً چه بودند؟
@@ -161,13 +161,15 @@ python3 install.py --profile balanced --yes
 | ایجنت | تشخیص | شاهد مصرف | اعمال | وضعیت |
 |---|---|---|---|---|
 | **OpenCode** | config/data dirs | SQLite session/tool DB | اعمال کامل + rollback + policy | **کامل (تست‌شده)** |
-| **Claude Code** | `~/.claude`، `CLAUDE_CONFIG_DIR`، `~/.claude.json` | JSONL transcript در صورت وجود | مشاوره/فقط‌خواندنی | adapter + fixture |
-| **Codex CLI** | `~/.codex`، `CODEX_HOME` | JSONL logs در صورت وجود | مشاوره/فقط‌خواندنی | adapter + fixture |
-| **OpenClaw / Hermes / ZCode / Zed** | env/مسیر یا `--root` | JSONL logs در صورت وجود | مشاوره/فقط‌خواندنی | discovery + fixture |
-| **Generic** | `--root PATH` | در صورت وجود log | مشاوره/فقط‌خواندنی | همیشه |
+| **Claude Code** | `~/.claude`، `CLAUDE_CONFIG_DIR`، `~/.claude.json` | JSONL transcript در صورت وجود | بهینه‌سازی فایل‌محور اسکیل/بلوک instruction با backup/rollback؛ MCP مشاوره‌ای | adapter + fixture |
+| **Codex CLI** | `~/.codex`، `CODEX_HOME` | JSONL logs در صورت وجود | بهینه‌سازی فایل‌محور اسکیل/بلوک instruction با backup/rollback؛ MCP مشاوره‌ای | adapter + fixture |
+| **OpenClaw / Hermes / ZCode / Zed** | env/مسیر یا `--root` | JSONL logs در صورت وجود | بهینه‌سازی فایل‌محور اسکیل/instruction (fixture-tested)؛ MCP مشاوره‌ای | discovery + fixture |
+| **Generic** | `--root PATH` | در صورت وجود log | بهینه‌سازی فایل‌محور اسکیل/instruction با backup/rollback | همیشه |
 
-**شفافیت:** فقط adapter اوپن‌کد در این نسخه نوشتن خودکار دارد. بقیه inventory/usage/plan فقط‌خواندنی می‌دهند و
-فرمت ناشناخته fail-closed است (هیچ نوشتنی انجام نمی‌شود).
+**شفافیت:** همهٔ adapterها نوشتن فایل‌محور ایمن برای کوتاه‌کردن description اسکیل (با تأیید) و افزودن بلوک
+قواعد مختصر به فایل instruction را با backup/rollback پشتیبانی می‌کنند. اتوماسیون کامل پلاگین/L1/L2/MCP/policy
+مخصوص OpenCode است؛ ویرایش MCP و فرمت‌های ناشناخته در سایر ایجنت‌ها مشاوره‌ای/fail-closed می‌ماند. scan/propose
+همیشه فقط‌خواندنی است و هیچ نوشتنی بدون تأیید آیتم انجام نمی‌شود.
 
 ---
 
@@ -186,7 +188,7 @@ python3 install.py --profile balanced --yes
   (تسک‌های QA کوچک L1 را فعال نمی‌کنند؛ تست برابری کیفیت).
 - **Helper:** `system_chars=6481`، ۳ tool schema (۲۰۷۴ کاراکتر)؛ در خطای ۴۲۹ سهمیهٔ رایگان، **هیچ fallback
   پولی رخ نداد**.
-- **تست‌ها:** ۵۷ تست Python + ۸ تست Bun؛ privacy scan پاک؛ CI سبز.
+- **تست‌ها:** ۵۸ تست Python + ۹ تست Bun؛ privacy scan پاک؛ CI سبز.
 
 ادعا نمی‌کنیم: درصد جهانی، حفظ کیفیت در همهٔ تسک‌ها، یا برابری نتیجهٔ log ساختگی با ریپوی واقعی. ادعاهای
 vendor جدا برچسب می‌خورند؛ RTK با بنچمارک مستقل رد شد (+۷.۶٪ هزینه) و ابزارهای بیرونی بدون برد خالص فعال نشدند.
@@ -253,7 +255,7 @@ tokensaver bench --task real_repo_suite --manifest benchmarks/real_repos.json --
 
 ```bash
 python3 -m unittest discover -s tests -v     # ۵۷ تست
-(cd plugin && bun test ../tests/plugin_probe.test.ts)  # ۸ تست
+(cd plugin && bun test ../tests/plugin_probe.test.ts)  # ۹ تست
 python3 scripts/check_privacy.py .
 ```
 
@@ -263,7 +265,7 @@ CI شامل تست‌های واحد، privacy scan، اعتبارسنجی پر�
 
 ## محدودیت‌ها / موارد عمداً غیرفعال
 
-- فقط OpenCode نوشتن کامل دارد؛ ایجنت‌های دیگر تا تست write adapter فقط‌خواندنی‌اند.
+- OpenCode اتوماسیون کامل دارد؛ سایر adapterها نوشتن فایل‌محور اسکیل/instruction را با backup/rollback دارند و ویرایش MCP آن‌ها مشاوره‌ای است.
 - `warming` و تغییر `compaction.background`/مدل compaction بدون TTL provider و شاهد paired فعال نشده‌اند.
 - ابزارهای بیرونی (RTK، Headroom، DCP، SuperCompress و ...) زنده فعال نیستند؛ تست‌ها/دلایل در docs ثبت شده.
 - Admission برای MCPهای remote/auth-dependent تا زمان sandbox probe در `pending` می‌ماند.
