@@ -221,6 +221,20 @@ footer{border-top:1px solid var(--border);padding:32px 0 44px;color:var(--muted)
     <div class="bar-row"><div><span class="badge ok">l2-only</span></div><div class="bar-track"><div class="bar-fill accent" style="width:29%"></div></div><div class="bar-val">13.8–15.1k</div></div>
     <p class="caveat lang lang-en">3 pairs, all exact canary retrieval. Turn-3 input dropped 67–73%, but end-to-end totals were noisy due to turn-1 model trajectory variance; L2 remains opt-in/provisional and cache cost must be evaluated.</p>
     <p class="caveat lang lang-fa">۳ جفت، همه با بازیابی exact. ورودی نوبت سوم ۶۷–۷۳٪ کم شد، ولی مجموع end-to-end به‌خاطر نوسان مسیر مدل در نوبت اول نویزی بود؛ L2 اختیاری/آزمایشی است و هزینهٔ cache باید سنجیده شود.</p>
+
+    <h3 style="margin-top:28px" class="lang lang-en">All tested scenarios (before / after)</h3>
+    <h3 style="margin-top:28px" class="lang lang-fa">همهٔ سناریوهای تست‌شده (قبل / بعد)</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Scenario</th><th>Baseline</th><th>Result</th><th>Change</th><th>Quality</th></tr></thead>
+      <tbody>
+        <tr><td>log_canary · 3 paired runs</td><td>57,884 / 58,275 / 57,835 input</td><td>39,817 / 28,454 / 28,379</td><td><b>-50.9% median</b></td><td>exact 3/3</td></tr>
+        <tr><td>L2 multi-turn · turn 3</td><td>44.5–50.2k input</td><td>13.8–15.1k input</td><td><b>-67% to -73%</b></td><td>exact 6/6; not promoted</td></tr>
+        <tr><td>Concise rules pilot · output mean</td><td>562 tokens · 2267 chars</td><td>394.5 tokens · 1269 chars</td><td><b>-29.8% / -44%</b></td><td>tests 2/2 pass</td></tr>
+        <tr><td>15 real-repo tasks</td><td>15/15 · 211,104 input</td><td>15/15 · 218,078 input</td><td>parity</td><td>no regression</td></tr>
+        <tr><td>Free helper context</td><td>—</td><td>6481 system chars · 3 schemas</td><td>—</td><td>429 → no paid fallback</td></tr>
+        <tr><td>Test gates</td><td>—</td><td>57 Python + 8 Bun</td><td>—</td><td>privacy clean · CI green</td></tr>
+      </tbody>
+    </table></div>
   </div>
 </section>
 

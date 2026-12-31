@@ -36,6 +36,39 @@ Most token savers either shrink a prompt blindly or require trusting a proxy/gat
 
 ---
 
+## Proof in numbers (measured, with caveats)
+
+All rows are real local experiments run in disposable HOMEs. `-X%` is computed against the paired baseline;
+full commands and raw methodology are in [`docs/RESULTS.md`](docs/RESULTS.md) and
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+
+| Scenario (what was actually tested) | Baseline | Tokensaver result | Change | Quality / caveat |
+|---|---:|---:|---:|---|
+| **`log_canary`** (6,000-line synthetic log, full-dump required; paid `deepseek-v4.1-flash#low`; 3 paired runs) | observe total input: 57,884 / 58,275 / 57,835 | L1-only total input: 39,817 / 28,454 / 28,379 | **median -50.9%** (pairs: -31.2%, -51.2%, -50.9%) | exact answers 3/3; one outlier took 4 steps instead of 3 |
+| **L2 multi-turn** (3-turn session reading a 1,800-line file; canary requested in turn 3; 3 pairs) | turn-3 input 44.5–50.2k | turn-3 input 13.8–15.1k | **turn 3: -67% to -73%** | all 6 runs exact; end-to-end totals were noisy → **not promoted as default** |
+| **Concise/minimal-code rules** (2 paired runs, fixing a bug in `calc.py`; test file must stay unmodified) | output tokens mean 562; instructions 2,267 chars | output tokens mean 394.5; instructions 1,269 chars | **output -29.8%**; instructions **-44%** | 2/2 tests pass; small directional pilot |
+| **Real-repo 15-task suite** (5 read-only exact-answer tasks each in `opencode-hotkeys`, `research-os`, `tinyasr-obsidian-plugin`) | observe: 15/15, 211,104 total input | L1-only: 15/15, 218,078 total input | parity (no saving expected: small reads) | proves correctness/no regression; not a savings claim |
+| **Free helper isolation** | — | `system_chars=6481`, 3 tool schemas = 2,074 chars | — | when free quota hit HTTP 429, **no paid fallback** occurred |
+| **Unit/plugin/privacy gates** | — | **57 Python + 8 Bun tests** | — | privacy scan clean; CI green |
+| **Fixed context cleanup (historical local measurement)** | old session 52,547 chars/request | fresh session 15,787–15,995 chars/request | **~-70% fixed prompt chars** | from local reports; re-measure with `tokensaver diagnostics` on your setup |
+
+### What the tested scenarios actually are
+
+- **`log_canary`:** synthetic 6,000-line log with two exact canary values; the agent must run a full-dump shell
+  command and return both values. Only the L1 reversible output shaping is varied.
+- **L2 multi-turn:** read a 1,800-line synthetic file in turn 1, then ask for its middle-line canary in turn 3;
+  compares `observe` vs `l2-only`.
+- **15-task real-repo suite:** read-only extraction/navigation facts across three real repositories; both
+  profiles must answer exactly (see [`benchmarks/real_repos.json`](benchmarks/real_repos.json)).
+- **Output-rules pilot:** a small failing `calc.py` regression; both variants fixed it with tests unmodified,
+  while the prompt/instructions overhead and output token mean were compared.
+
+> **Not claimed:** a universal percentage, quality preservation on every workload, or that synthetic results
+> equal real-repo savings. We rejected tools whose independent numbers were negative (e.g., RTK measured
+> +7.6% cost in a public benchmark) and left unverified tools disabled.
+
+---
+
 ## How it works (agent-driven loop)
 
 ```
