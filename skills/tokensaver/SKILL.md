@@ -1,20 +1,21 @@
 ---
 name: tokensaver
-description: How tokensaver compacts large tool outputs and how to retrieve exact originals or delegate light tasks to free helper subagents.
+description: Recover exact originals after L1/L2 compaction, or run the consent-first self-optimization flow (adopt -> approve -> apply -> verify).
 ---
 
 # tokensaver
 
-Large shell outputs may be replaced by a compact summary that starts with `[tokensaver]` and names a local file
-holding the byte-exact original. To inspect details that the summary omits, read that file directly:
+## Compaction retrieval
+Large tool outputs may be replaced by a compact summary starting with `[tokensaver]` and a local file path.
+Read that exact file with `read` + `offset`/`limit` or `shell` `sed -n 'START,ENDp'`; never guess omitted lines.
+Summaries keep byte size, line count, sha256, first/last lines and error/assertion lines with original numbers.
+Code/diffs, structured JSON/YAML, secret-bearing output and free-tier sessions are not compacted.
 
-- `read` with `file_path` and `offset`/`limit`, or
-- `shell` with `sed -n 'START,ENDp' <file>` / `grep -n PATTERN <file>`.
+## Self-optimization
+To audit this agent's own token usage, follow the repository root `SKILL.md`:
+`tokensaver adopt --agent auto` (read-only) -> show plan -> get explicit item approvals -> `apply-plan --yes`
+-> `verify-plan` -> `rollback-plan` on failure. Never remove MCP/skills without user consent; unknown usage is
+never treated as unused; never read or print credentials.
 
-The summary always keeps the original byte size, line count, sha256, first lines, last lines and lines matching
-error/assertion patterns with their original line numbers. Compaction never applies to code diffs, structured JSON,
-secret-bearing output, or free-tier model sessions.
-
-For bounded light/public tasks, prefer the configured free helper subagent over the main paid model. Never pass
-secrets or private code to contributor/training models. If a light attempt fails, escalate once with the full task
-context instead of retrying repeatedly.
+For bounded light/public tasks, prefer the configured free helper subagent; never send private code/secrets to
+free/contributor models; escalate once with full context on failure.
