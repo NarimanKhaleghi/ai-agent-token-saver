@@ -1,4 +1,4 @@
-# Using Tokensaver with any agent
+# Using AI Agent Token Saver with any agent
 
 The root `SKILL.md` is a standard Agent Skill. Give it to an agent (or ask the agent to read it from this repo).
 The agent must run a **read-only scan first**, show you the plan, and ask before changing anything.
@@ -24,8 +24,8 @@ The agent must run a **read-only scan first**, show you the plan, and ask before
 ## Install the CLI (no agent config changes)
 
 ```bash
-git clone https://github.com/NarimanKhaleghi/opencode-tokensaver.git
-cd opencode-tokensaver
+git clone https://github.com/NarimanKhaleghi/ai-agent-token-saver.git
+cd ai-agent-token-saver
 python3 -m tokensaver adapters list
 python3 -m tokensaver adopt --agent auto
 ```

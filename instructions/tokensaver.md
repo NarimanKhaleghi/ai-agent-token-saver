@@ -1,4 +1,4 @@
-# Tokensaver operating rules (strict concise)
+# AI Agent Token Saver operating rules (strict concise)
 
 - Answer directly: no preamble, no restating the request, no closing recap. Between tool calls use at most one short sentence. Final report: only changed files + test/verification result (+ blockers if any).
 - Never omit exact code, paths, line numbers, errors, test output, security warnings or required decisions. Never hide failed checks or uncertainty.

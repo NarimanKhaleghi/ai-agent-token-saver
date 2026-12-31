@@ -48,7 +48,7 @@ def make_isolated_home(profile: str | None = None, label: str = "run", copy_db: 
     home = os.path.join(root, "home")
     cfg_dir = os.path.join(home, ".config/opencode")
     data_dir = os.path.join(home, ".local/share/opencode")
-    ts_data = os.path.join(home, ".local/share/opencode-tokensaver")
+    ts_data = os.path.join(home, ".local/share/ai-agent-token-saver")
     for d in (cfg_dir, data_dir, ts_data, os.path.join(home, ".local/state"), os.path.join(home, ".cache")):
         os.makedirs(d, mode=0o700, exist_ok=True)
     # copy providers/model from real config, drop mcp and plugin entries

@@ -1,6 +1,6 @@
 {
   "base_profile": "balanced",
-  "description": "Example private local profile (store outside the repo at ~/.config/opencode-tokensaver/local-profile.json, mode 0600)",
+  "description": "Example private local profile (store outside the repo at ~/.config/ai-agent-token-saver/local-profile.json, mode 0600)",
   "config": {
     "update": "notify",
     "model": "your-provider/your-default-model"

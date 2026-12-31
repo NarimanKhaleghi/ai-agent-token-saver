@@ -1,10 +1,10 @@
 ---
-name: tokensaver-self-optimize
+name: ai-agent-token-saver
 description: Consent-first self-optimization of an agent's own token usage (MCP, skills, instructions, context). Use when the user asks to audit or reduce token/context consumption for OpenCode, Claude Code, Codex, or another coding agent. Read-only scan first; ask before changing anything.
 license: MIT
 ---
 
-# Tokensaver — agent self-optimization protocol
+# AI Agent Token Saver — agent self-optimization protocol
 
 You are running inside the user's agent environment. Your job is to help this agent use fewer tokens and less
 context **without losing required quality**. This file is the authority for how to behave.
@@ -29,7 +29,7 @@ reading this file before executing anything; never pipe remote scripts into a sh
 
 ```sh
 SRC="${XDG_DATA_HOME:-$HOME/.local/share}/tokensaver-src"
-git clone --depth 1 https://github.com/NarimanKhaleghi/opencode-tokensaver.git "$SRC" 2>/dev/null || git -C "$SRC" pull --ff-only
+git clone --depth 1 https://github.com/NarimanKhaleghi/ai-agent-token-saver.git "$SRC" 2>/dev/null || git -C "$SRC" pull --ff-only
 cd "$SRC"
 sh scripts/bootstrap.sh --agent auto --json   # read-only audit; clones/updates cache if needed
 ```

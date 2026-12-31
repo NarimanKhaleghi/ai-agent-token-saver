@@ -47,5 +47,5 @@ tokens.
 - Plugin registration is a local directory path package entry in `plugins`, with profile name passed via
   `options`.
 - `setup()` guards missing hook APIs and logs a warning; all hooks are fail-open.
-- Runtime lives under `$XDG_DATA_HOME/opencode-tokensaver/runtime` (default
-  `~/.local/share/opencode-tokensaver/runtime`), not inside OpenCode's package or config directories.
+- Runtime lives under `$XDG_DATA_HOME/ai-agent-token-saver/runtime` (default
+  `~/.local/share/ai-agent-token-saver/runtime`), not inside OpenCode's package or config directories.

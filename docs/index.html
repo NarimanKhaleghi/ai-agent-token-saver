@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tokensaver — self-optimizing token usage for AI coding agents</title>
+<title>AI Agent Token Saver — self-optimizing token usage for AI coding agents</title>
 <meta name="description" content="Consent-first, evidence-backed token optimization for OpenCode, Claude Code, Codex and any AI coding agent. Your agent audits itself, asks before changing anything, verifies quality and reports real numbers.">
-<meta property="og:title" content="Tokensaver — let your agent optimize its own token usage">
+<meta property="og:title" content="AI Agent Token Saver — let your agent optimize its own token usage">
 <meta property="og:description" content="Read-only scan, consent-gated plan, safe apply/rollback and measured results for AI coding agents.">
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://narimankhaleghi.github.io/opencode-tokensaver/">
+<meta property="og:url" content="https://narimankhaleghi.github.io/ai-agent-token-saver/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f766e'/%3E%3Cpath d='M18 20h28v8H27v6h15v8H27v6H18z' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 :root{
@@ -114,13 +114,13 @@ footer{border-top:1px solid var(--border);padding:32px 0 44px;color:var(--muted)
 <body>
 <header class="nav">
   <div class="wrap nav-in">
-    <a class="brand" href="#top"><span class="logo">T</span> Tokensaver</a>
+    <a class="brand" href="#top"><span class="logo">T</span> AI Agent Token Saver</a>
     <nav class="nav-links" aria-label="Main">
       <a href="#how"><span class="lang lang-en">How it works</span><span class="lang lang-fa">چطور کار می‌کند</span></a>
       <a href="#results"><span class="lang lang-en">Results</span><span class="lang lang-fa">نتایج</span></a>
       <a href="#agents"><span class="lang lang-en">Agents</span><span class="lang lang-fa">ایجنت‌ها</span></a>
       <a href="#safety"><span class="lang lang-en">Safety</span><span class="lang lang-fa">ایمنی</span></a>
-      <a href="https://github.com/NarimanKhaleghi/opencode-tokensaver">GitHub</a>
+      <a href="https://github.com/NarimanKhaleghi/ai-agent-token-saver">GitHub</a>
     </nav>
     <div class="controls">
       <button class="ctl" id="langBtn" type="button" aria-label="Toggle language">فارسی</button>
@@ -138,12 +138,12 @@ footer{border-top:1px solid var(--border);padding:32px 0 44px;color:var(--muted)
     </span>
     <h1 class="lang lang-en">Hand it to your agent. Let it optimize its own token usage — with evidence and consent.</h1>
     <h1 class="lang lang-fa">به ایجنتت بده تا مصرف توکن خودش را بهینه کند — با شاهد و اجازهٔ تو.</h1>
-    <p class="lead lang lang-en">Tokensaver scans your agent's real MCP servers, skills, plugins, instructions and usage logs, proposes a tiered plan with consequences, asks what you approve, applies it with backups and verifies quality. No silent deletions, no inflated numbers.</p>
-    <p class="lead lang lang-fa">Tokensaver سرورهای MCP، اسکیل‌ها، پلاگین‌ها، instructionها و لاگ‌های مصرف واقعی ایجنت را اسکن می‌کند، پلن مرحله‌ای با عواقب هر تصمیم می‌دهد، از تو تأیید می‌گیرد، با backup اعمال می‌کند و کیفیت را می‌سنجد. بدون حذف خاموش، بدون عدد اغراق‌شده.</p>
+    <p class="lead lang lang-en">AI Agent Token Saver scans your agent's real MCP servers, skills, plugins, instructions and usage logs, proposes a tiered plan with consequences, asks what you approve, applies it with backups and verifies quality. No silent deletions, no inflated numbers.</p>
+    <p class="lead lang lang-fa">AI Agent Token Saver سرورهای MCP، اسکیل‌ها، پلاگین‌ها، instructionها و لاگ‌های مصرف واقعی ایجنت را اسکن می‌کند، پلن مرحله‌ای با عواقب هر تصمیم می‌دهد، از تو تأیید می‌گیرد، با backup اعمال می‌کند و کیفیت را می‌سنجد. بدون حذف خاموش، بدون عدد اغراق‌شده.</p>
     <div class="cta">
-      <a class="btn primary" href="https://github.com/NarimanKhaleghi/opencode-tokensaver">GitHub Repository</a>
-      <a class="btn" href="https://github.com/NarimanKhaleghi/opencode-tokensaver/blob/main/SKILL.md"><span class="lang lang-en">Read SKILL.md</span><span class="lang lang-fa">خواندن SKILL.md</span></a>
-      <a class="btn" href="https://github.com/NarimanKhaleghi/opencode-tokensaver/blob/main/README.fa.md"><span class="lang lang-en">فارسی README</span><span class="lang lang-fa">English README</span></a>
+      <a class="btn primary" href="https://github.com/NarimanKhaleghi/ai-agent-token-saver">GitHub Repository</a>
+      <a class="btn" href="https://github.com/NarimanKhaleghi/ai-agent-token-saver/blob/master/SKILL.md"><span class="lang lang-en">Read SKILL.md</span><span class="lang lang-fa">خواندن SKILL.md</span></a>
+      <a class="btn" href="https://github.com/NarimanKhaleghi/ai-agent-token-saver/blob/master/README.fa.md"><span class="lang lang-en">فارسی README</span><span class="lang lang-fa">English README</span></a>
     </div>
     <div class="chips">
       <div class="chip"><b>57 + 8</b><span class="lang lang-en">Python + Bun tests passing</span><span class="lang lang-fa">تست Python + Bun پاس</span></div>
@@ -242,7 +242,7 @@ footer{border-top:1px solid var(--border);padding:32px 0 44px;color:var(--muted)
   <div class="wrap">
     <h2 class="lang lang-en">Built for any agent — honest about support levels</h2>
     <h2 class="lang lang-fa">برای هر ایجنتی — با شفافیت در سطح پشتیبانی</h2>
-    <p class="sub lang lang-en">One standard SKILL.md plus a universal CLI. Only OpenCode currently has full write/apply; other formats stay read-only until tested, so Tokensaver can never corrupt an unknown config.</p>
+    <p class="sub lang lang-en">One standard SKILL.md plus a universal CLI. Only OpenCode currently has full write/apply; other formats stay read-only until tested, so AI Agent Token Saver can never corrupt an unknown config.</p>
     <p class="sub lang lang-fa">یک SKILL.md استاندارد + یک CLI جهانی. فعلاً فقط OpenCode نوشتن کامل دارد؛ فرمت‌های دیگر تا تست‌شدن فقط‌خواندنی می‌مانند تا هرگز کانفیگ ناشناخته خراب نشود.</p>
     <div class="table-wrap"><table>
       <thead><tr><th>Agent</th><th class="lang lang-en">Detection</th><th class="lang lang-fa">تشخیص</th><th class="lang lang-en">Usage evidence</th><th class="lang lang-fa">شاهد مصرف</th><th>Apply</th></tr></thead>
@@ -278,8 +278,8 @@ footer{border-top:1px solid var(--border);padding:32px 0 44px;color:var(--muted)
     <h2 class="lang lang-fa">شروع سریع</h2>
     <p class="sub lang lang-en"><b>Best way:</b> give your agent the repository URL and ask it to read <code>SKILL.md</code> and follow it (read-only bootstrap first, then ask for approval). <code>scripts/bootstrap.sh</code> only fetches the private cache and runs the audit — no install, no config changes.</p>
     <p class="sub lang lang-fa"><b>بهترین راه:</b> آدرس ریپو را به ایجنت بده و بگو <code>SKILL.md</code> را بخواند و دقیقاً اجرا کند (اول bootstrap فقط‌خواندنی، بعد از تو تأیید بگیرد). <code>scripts/bootstrap.sh</code> فقط کش خصوصی را می‌آورد و اسکن را اجرا می‌کند — بدون نصب و بدون تغییر کانفیگ.</p>
-    <pre><code>git clone https://github.com/NarimanKhaleghi/opencode-tokensaver.git
-cd opencode-tokensaver
+    <pre><code>git clone https://github.com/NarimanKhaleghi/ai-agent-token-saver.git
+cd ai-agent-token-saver
 python3 -m tokensaver adapters detect
 python3 -m tokensaver adopt --agent auto --days 14 --tier 2   # read-only
 python3 -m tokensaver approve-plan &lt;plan.json&gt; --items &lt;id1,id2&gt;
@@ -305,12 +305,12 @@ python3 -m tokensaver rollback-plan &lt;plan.json&gt; --yes</code></pre>
 
 <footer>
   <div class="wrap footer-in">
-    <div><b>Tokensaver</b> · MIT · <span class="lang lang-en">Consent-first self-optimization for AI coding agents</span><span class="lang lang-fa">خودبهینه‌سازی consent-first برای ایجنت‌های کدنویسی</span></div>
+    <div><b>AI Agent Token Saver</b> · MIT · <span class="lang lang-en">Consent-first self-optimization for AI coding agents</span><span class="lang lang-fa">خودبهینه‌سازی consent-first برای ایجنت‌های کدنویسی</span></div>
     <div>
-      <a href="https://github.com/NarimanKhaleghi/opencode-tokensaver">GitHub</a> ·
-      <a href="https://github.com/NarimanKhaleghi/opencode-tokensaver/blob/main/README.md">README</a> ·
-      <a href="https://github.com/NarimanKhaleghi/opencode-tokensaver/blob/main/docs/RESULTS.md">Results</a> ·
-      <a href="https://github.com/NarimanKhaleghi/opencode-tokensaver/blob/main/SECURITY.md">Security</a>
+      <a href="https://github.com/NarimanKhaleghi/ai-agent-token-saver">GitHub</a> ·
+      <a href="https://github.com/NarimanKhaleghi/ai-agent-token-saver/blob/master/README.md">README</a> ·
+      <a href="https://github.com/NarimanKhaleghi/ai-agent-token-saver/blob/master/docs/RESULTS.md">Results</a> ·
+      <a href="https://github.com/NarimanKhaleghi/ai-agent-token-saver/blob/master/SECURITY.md">Security</a>
     </div>
   </div>
 </footer>

@@ -6,7 +6,7 @@ cost/quality/security gate, and anything not approved cannot silently become act
 ## Two layers
 
 1. **Admission (before install)** — `tokensaver admit <kind> <source>`:
-   - quarantines a private copy under `$XDG_DATA_HOME/opencode-tokensaver/admission/`,
+   - quarantines a private copy under `$XDG_DATA_HOME/ai-agent-token-saver/admission/`,
    - runs deterministic static checks (secrets, prompt injection markers, hidden unicode, pipe-to-shell,
      oversized encoded blobs) and measures skill/instruction footprint (description advertised per step vs
      body loaded once and persisting in history),

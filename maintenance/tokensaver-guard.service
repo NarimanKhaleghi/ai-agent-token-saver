@@ -1,9 +1,9 @@
 [Unit]
-Description=Tokensaver tombstone guard (removed items must not silently return)
+Description=AI Agent Token Saver tombstone guard (removed items must not silently return)
 
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/env python3 -m tokensaver guard --enforce
-WorkingDirectory=<path-to-opencode-tokensaver>
+WorkingDirectory=<path-to-ai-agent-token-saver>
 StandardOutput=null
 StandardError=null

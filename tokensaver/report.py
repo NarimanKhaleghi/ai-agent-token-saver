@@ -5,7 +5,7 @@ from . import consent
 
 
 def render_markdown(scan: dict, usage: dict, plan: dict, verify: dict | None = None) -> str:
-    lines = [f"# Tokensaver audit report — {scan.get('name')} ({scan.get('agent')})", "",
+    lines = [f"# AI Agent Token Saver audit report — {scan.get('name')} ({scan.get('agent')})", "",
              f"- Support level: {scan.get('support')} (writable: {scan.get('writable')})",
              f"- Usage source: {usage.get('source')} (available: {usage.get('available')})",
              f"- Tier: {plan.get('tier')} | window: {plan.get('window_days')}d",

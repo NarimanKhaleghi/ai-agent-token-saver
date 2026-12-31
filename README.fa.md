@@ -1,14 +1,14 @@
-# Tokensaver
+# AI Agent Token Saver
 
-[English](README.md) | **فارسی** · [معرفی تعاملی (GitHub Pages)](https://narimankhaleghi.github.io/opencode-tokensaver/)
+[English](README.md) | **فارسی** · [معرفی تعاملی (GitHub Pages)](https://narimankhaleghi.github.io/ai-agent-token-saver/)
 
-[![CI](https://github.com/NarimanKhaleghi/opencode-tokensaver/actions/workflows/ci.yml/badge.svg)](https://github.com/NarimanKhaleghi/opencode-tokensaver/actions/workflows/ci.yml)
+[![CI](https://github.com/NarimanKhaleghi/ai-agent-token-saver/actions/workflows/ci.yml/badge.svg)](https://github.com/NarimanKhaleghi/ai-agent-token-saver/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 
 **این را به ایجنت کدنویسی‌ات بده تا مصرف توکن خودش را بهینه کند — با نظارت و تأیید تو، و با شاهد و عدد واقعی.**
 
-Tokensaver یک ابزار و پروتکل **خودبهینه‌سازی consent-first** برای ایجنت‌های کدنویسی است. ایجنت خودش MCPها،
+AI Agent Token Saver یک ابزار و پروتکل **خودبهینه‌سازی consent-first** برای ایجنت‌های کدنویسی است. ایجنت خودش MCPها،
 اسکیل‌ها، پلاگین‌ها، instructionها، agentها و لاگ‌های مصرف خودش را اسکن می‌کند، می‌سنجد چه چیزی واقعاً توکن
 مصرف می‌کند و بهینه‌سازی‌های مرحله‌به‌مرحله پیشنهاد می‌دهد. **هیچ چیزی بدون تأیید صریح تو نصب، حذف یا ویرایش
 نمی‌شود** و هر تغییر backup، تست و rollback دارد.
@@ -37,7 +37,7 @@ Tokensaver یک ابزار و پروتکل **خودبهینه‌سازی consent
 همهٔ ردیف‌ها آزمایش واقعی روی HOME موقت هستند؛ `-X%` نسبت به baseline جفت‌شده محاسبه شده و روش کامل در
 [`docs/RESULTS.md`](docs/RESULTS.md) و [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) است.
 
-| سناریو (چیزی که واقعاً تست شد) | Baseline | نتیجهٔ Tokensaver | تغییر | کیفیت / محدودیت |
+| سناریو (چیزی که واقعاً تست شد) | Baseline | نتیجهٔ AI Agent Token Saver | تغییر | کیفیت / محدودیت |
 |---|---:|---:|---:|---|
 | **`log_canary`** (لاگ ساختگی ۶٬۰۰۰ خطی، نیاز به dump کامل؛ مدل پولی `deepseek-v4.1-flash#low`؛ ۳ اجرای جفت) | observe: 57,884 / 58,275 / 57,835 | l1-only: 39,817 / 28,454 / 28,379 | **میانه -50.9%** (جفت‌ها: -31.2%، -51.2%، -50.9%) | پاسخ exact ۳/۳؛ یک outlier ۴ step داشت |
 | **L2 چندنوبتی** (۳ نوبت، خواندن فایل ۱٬۸۰۰ خطی؛ canary در نوبت ۳؛ ۳ جفت) | ورودی نوبت ۳: ۴۴.۵–۵۰.۲k | ورودی نوبت ۳: ۱۳.۸–۱۵.۱k | **نوبت ۳: -۶۷٪ تا -۷۳٪** | ۶/۶ exact؛ مجموع end-to-end نویزی بود → **به‌عنوان پیش‌فرض promote نشد** |
@@ -96,7 +96,7 @@ SKILL.md / prompt را به ایجنت می‌دهی
 
 این آدرس و متن زیر را به ایجنت بده:
 
-> `https://raw.githubusercontent.com/NarimanKhaleghi/opencode-tokensaver/master/SKILL.md` را بخوان و دقیقاً
+> `https://raw.githubusercontent.com/NarimanKhaleghi/ai-agent-token-saver/master/SKILL.md` را بخوان و دقیقاً
 > اجرا کن. اگر نیاز به کپی محلی داری، ریپو را در یک کش خصوصی clone کن و
 > `sh scripts/bootstrap.sh --agent auto --json` را اجرا کن (فقط اسکن و پلن، بدون تغییر). inventory،
 > شواهد مصرف، اقدامات پیشنهادی، ریسک‌ها و عواقب را نشانم بده. تا زمانی که آیتم‌های مشخصی را تأیید نکردم
@@ -109,8 +109,8 @@ SKILL.md / prompt را به ایجنت می‌دهی
 ### شروع سریع دستی
 
 ```bash
-git clone https://github.com/NarimanKhaleghi/opencode-tokensaver.git
-cd opencode-tokensaver
+git clone https://github.com/NarimanKhaleghi/ai-agent-token-saver.git
+cd ai-agent-token-saver
 
 python3 -m tokensaver adapters detect
 python3 -m tokensaver adopt --agent auto --days 14 --tier 2
@@ -120,7 +120,7 @@ python3 -m tokensaver verify-plan <plan.json> --json
 python3 -m tokensaver rollback-plan <plan.json> --yes
 ```
 
-نصب اختیاری CLI: `pipx install .` (Python 3.10+؛ فقط stdlib).
+نصب اختیاری CLI: `pipx install .` (دستورهای `tokensaver` و `ai-agent-token-saver`؛ Python 3.10+؛ فقط stdlib).
 برای OpenCode نصب‌کنندهٔ پروفایل هم موجود است:
 
 ```bash

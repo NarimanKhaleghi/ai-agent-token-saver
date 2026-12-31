@@ -1,9 +1,9 @@
 #!/usr/bin/env sh
-# Tokensaver read-only bootstrap: fetch/update the repo into a private cache and run adopt (audit only).
+# AI Agent Token Saver read-only bootstrap: fetch/update the repo into a private cache and run adopt (audit only).
 # It never installs packages and never edits any agent configuration.
 set -eu
 
-REPO_URL="${TOKENSAVER_REPO:-https://github.com/NarimanKhaleghi/opencode-tokensaver.git}"
+REPO_URL="${TOKENSAVER_REPO:-https://github.com/NarimanKhaleghi/ai-agent-token-saver.git}"
 SRC="${TOKENSAVER_SRC:-${XDG_DATA_HOME:-$HOME/.local/share}/tokensaver-src}"
 AGENT="auto"
 TIER="2"
@@ -42,7 +42,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-command -v git >/dev/null 2>&1 || { echo "git is required to fetch Tokensaver" >&2; exit 2; }
+command -v git >/dev/null 2>&1 || { echo "git is required to fetch AI Agent Token Saver" >&2; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 2; }
 
 parent="$(dirname "$SRC")"

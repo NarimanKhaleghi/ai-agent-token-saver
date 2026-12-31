@@ -1,15 +1,15 @@
-# Tokensaver
+# AI Agent Token Saver
 
-**English** | [فارسی](README.fa.md) · [Interactive overview (GitHub Pages)](https://narimankhaleghi.github.io/opencode-tokensaver/)
+**English** | [فارسی](README.fa.md) · [Interactive overview (GitHub Pages)](https://narimankhaleghi.github.io/ai-agent-token-saver/)
 
-[![CI](https://github.com/NarimanKhaleghi/opencode-tokensaver/actions/workflows/ci.yml/badge.svg)](https://github.com/NarimanKhaleghi/opencode-tokensaver/actions/workflows/ci.yml)
+[![CI](https://github.com/NarimanKhaleghi/ai-agent-token-saver/actions/workflows/ci.yml/badge.svg)](https://github.com/NarimanKhaleghi/ai-agent-token-saver/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 
 **Hand this to your coding agent and let it optimize its own token usage — safely, with your consent, and with
 evidence.**
 
-Tokensaver is a consent-first, agent-executable self-optimization toolkit for AI coding agents. It scans an
+AI Agent Token Saver is a consent-first, agent-executable self-optimization toolkit for AI coding agents. It scans an
 agent's own MCP servers, skills, plugins, instructions, agents and usage logs, measures what actually costs
 tokens, and proposes step-by-step optimizations. **Nothing is installed, removed or edited without explicit
 approval**, and every change is backed up, testable and reversible.
@@ -22,7 +22,7 @@ approval**, and every change is backed up, testable and reversible.
 
 ## Why this exists
 
-Most token savers either shrink a prompt blindly or require trusting a proxy/gateway. Tokensaver instead:
+Most token savers either shrink a prompt blindly or require trusting a proxy/gateway. AI Agent Token Saver instead:
 
 | Principle | What it means in practice |
 |---|---|
@@ -42,7 +42,7 @@ All rows are real local experiments run in disposable HOMEs. `-X%` is computed a
 full commands and raw methodology are in [`docs/RESULTS.md`](docs/RESULTS.md) and
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
-| Scenario (what was actually tested) | Baseline | Tokensaver result | Change | Quality / caveat |
+| Scenario (what was actually tested) | Baseline | AI Agent Token Saver result | Change | Quality / caveat |
 |---|---:|---:|---:|---|
 | **`log_canary`** (6,000-line synthetic log, full-dump required; paid `deepseek-v4.1-flash#low`; 3 paired runs) | observe total input: 57,884 / 58,275 / 57,835 | L1-only total input: 39,817 / 28,454 / 28,379 | **median -50.9%** (pairs: -31.2%, -51.2%, -50.9%) | exact answers 3/3; one outlier took 4 steps instead of 3 |
 | **L2 multi-turn** (3-turn session reading a 1,800-line file; canary requested in turn 3; 3 pairs) | turn-3 input 44.5–50.2k | turn-3 input 13.8–15.1k | **turn 3: -67% to -73%** | all 6 runs exact; end-to-end totals were noisy → **not promoted as default** |
@@ -105,7 +105,7 @@ Start with the [`SKILL.md`](SKILL.md) in this repository. A universal prompt is 
 
 Send your agent this repository URL and this prompt:
 
-> Read `https://raw.githubusercontent.com/NarimanKhaleghi/opencode-tokensaver/master/SKILL.md` and follow it
+> Read `https://raw.githubusercontent.com/NarimanKhaleghi/ai-agent-token-saver/master/SKILL.md` and follow it
 > exactly. If you need a local checkout, clone the repo into a private cache and run
 > `sh scripts/bootstrap.sh --agent auto --json` (read-only audit only). Show me the inventory, usage evidence,
 > proposed actions, risks and consequences. Do not change, remove or install anything until I approve specific
@@ -117,8 +117,8 @@ consent, then applies and verifies. `scripts/bootstrap.sh` never modifies agent 
 ### Manual quick start
 
 ```bash
-git clone https://github.com/NarimanKhaleghi/opencode-tokensaver.git
-cd opencode-tokensaver
+git clone https://github.com/NarimanKhaleghi/ai-agent-token-saver.git
+cd ai-agent-token-saver
 
 python3 -m tokensaver adapters detect
 python3 -m tokensaver adopt --agent auto --days 14 --tier 2     # read-only report + saved plan
@@ -128,7 +128,7 @@ python3 -m tokensaver verify-plan <plan.json> --json
 python3 -m tokensaver rollback-plan <plan.json> --yes          # if needed
 ```
 
-Optional install of the CLI: `pipx install .` (Python 3.10+, stdlib only; no dependencies).
+Optional install of the CLI: `pipx install .` exposes `tokensaver` and `ai-agent-token-saver` (Python 3.10+, stdlib only; no dependencies).
 OpenCode users can also use the existing reversible profile installer:
 
 ```bash
@@ -141,7 +141,7 @@ python3 install.py --profile balanced --yes
 
 ## What it can optimize
 
-| Layer | What Tokensaver does | Where |
+| Layer | What AI Agent Token Saver does | Where |
 |---|---|---|
 | **Output discipline** | Always-on concise + minimal-code/planning rules; preserves exact code/errors/tests. | OpenCode profile instructions; guidance for other agents |
 | **Tool output (L1)** | Reversible compaction for large shell/execute/read/webfetch outputs; code/JSON/diff/YAML protected; exact original stored with SHA-256. | OpenCode plugin |
@@ -269,7 +269,7 @@ Existing OpenCode lifecycle commands: `status`, `quota`, `audit`, `diagnostics`,
 
 ## Rollback and safety
 
-- Every apply creates backups/quarantine under the private Tokensaver data dir; `apply-plan` and
+- Every apply creates backups/quarantine under the private AI Agent Token Saver data dir; `apply-plan` and
   `rollback-plan` are symmetric.
 - `./rollback.sh` / `scripts/rollback.py` handles full OpenCode snapshot restore.
 - Invalid/unapproved plans, unknown adapters and unsupported actions fail closed (no writes).

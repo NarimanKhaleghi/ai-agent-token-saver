@@ -32,7 +32,7 @@ class DocsAndPagesTest(unittest.TestCase):
                        "NO HALLUCINATED EVIDENCE", "UNKNOWN IS NOT UNUSED",
                        "strongest model", "apply-plan", "rollback-plan"):
             self.assertIn(phrase, text, phrase)
-        self.assertIn("name: tokensaver-self-optimize", text)
+        self.assertIn("name: ai-agent-token-saver", text)
         self.assertIn("scripts/bootstrap.sh", text)
         self.assertIn("never pipe remote scripts into a shell", text)
 
@@ -70,6 +70,7 @@ class DocsAndPagesTest(unittest.TestCase):
         self.assertIn('property="og:title"', text)
         self.assertIn("rtl", text)
         self.assertIn("html.dir", text)
+        self.assertNotIn("/blob/main/", text)
         for heading in ("how", "results", "agents", "safety"):
             self.assertIn(f'id="{heading}"', text)
         self.assertTrue(os.path.isfile(os.path.join(ROOT, "docs", ".nojekyll")))

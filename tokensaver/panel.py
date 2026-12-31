@@ -96,7 +96,7 @@ def serve(host: str = "127.0.0.1", port: int = 47800) -> int:
             return ""
 
         def _authorized(self, q: dict) -> bool:
-            supplied = self.headers.get("X-Tokensaver-Token", "") or (q.get("token") or [""])[0] or self._cookie_token()
+            supplied = self.headers.get("X-AI Agent Token Saver-Token", "") or (q.get("token") or [""])[0] or self._cookie_token()
             return bool(supplied) and secrets.compare_digest(supplied, token)
 
         def do_GET(self):

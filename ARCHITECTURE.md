@@ -57,10 +57,10 @@ previous owned entries first (preserving any user-modified ones), then applying 
 ## Local vs public data
 
 - Public repo: generic code, profiles, synthetic benchmark fixtures only.
-- Private local profile: `~/.config/opencode-tokensaver/local-profile.json` or
-  `$XDG_DATA_HOME/opencode-tokensaver/local-profile.json` (mode 0600). Contains machine-specific choices
+- Private local profile: `~/.config/ai-agent-token-saver/local-profile.json` or
+  `$XDG_DATA_HOME/ai-agent-token-saver/local-profile.json` (mode 0600). Contains machine-specific choices
   (default model, agent thresholds, free-pool policy). Never committed (`.gitignore`).
-- Reports and backups live under `$XDG_DATA_HOME/opencode-tokensaver/` (0700) and are never in git.
+- Reports and backups live under `$XDG_DATA_HOME/ai-agent-token-saver/` (0700) and are never in git.
 
 
 ## Universal adapter layer (self-optimization)

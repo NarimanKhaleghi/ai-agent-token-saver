@@ -34,9 +34,9 @@ class GuardHardeningTest(unittest.TestCase):
             "enforce_empty_mcp": True,
             "fallback_model": "opencode-go/kimi-k3.2-flash",
             "stale_agents_md_sha256": hashlib.sha256(b"stale").hexdigest(),
-            "clean_agents_md": ".local/share/opencode-tokensaver/runtime/AGENTS.clean.md",
+            "clean_agents_md": ".local/share/ai-agent-token-saver/runtime/AGENTS.clean.md",
         }
-        os.makedirs(os.path.join(self.home, ".local/share/opencode-tokensaver/runtime"), exist_ok=True)
+        os.makedirs(os.path.join(self.home, ".local/share/ai-agent-token-saver/runtime"), exist_ok=True)
         with open(os.path.join(self.home, self.tb["clean_agents_md"]), "w") as f:
             f.write("clean\n")
         with open(os.path.join(self.data, "tombstones.json"), "w") as f:

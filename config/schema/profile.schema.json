@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://opencode.ai/tokensaver/profile.schema.json",
-  "title": "OpenCode Tokensaver profile",
+  "title": "OpenCode AI Agent Token Saver profile",
   "type": "object",
   "additionalProperties": false,
   "required": [

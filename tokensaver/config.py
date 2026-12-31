@@ -6,7 +6,7 @@ import shutil
 import subprocess
 
 APP = "tokensaver"
-DATA_DIR_NAME = "opencode-tokensaver"
+DATA_DIR_NAME = "ai-agent-token-saver"
 
 
 def home() -> str:
@@ -93,7 +93,7 @@ def state_file() -> str:
 
 def local_profile_file() -> str:
     """Canonical private local-profile location (outside the public repo)."""
-    cfg = os.path.join(xdg_config_home(), "opencode-tokensaver", "local-profile.json")
+    cfg = os.path.join(xdg_config_home(), "ai-agent-token-saver", "local-profile.json")
     if os.path.isfile(cfg):
         return cfg
     return os.path.join(data_dir(), "local-profile.json")

@@ -1,9 +1,9 @@
 [Unit]
-Description=Tokensaver read-only update check
+Description=AI Agent Token Saver read-only update check
 
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/env python3 -m tokensaver updates --json
-WorkingDirectory=<path-to-opencode-tokensaver>
-StandardOutput=append:%h/.local/share/opencode-tokensaver/logs/updates.log
-StandardError=append:%h/.local/share/opencode-tokensaver/logs/updates.log
+WorkingDirectory=<path-to-ai-agent-token-saver>
+StandardOutput=append:%h/.local/share/ai-agent-token-saver/logs/updates.log
+StandardError=append:%h/.local/share/ai-agent-token-saver/logs/updates.log

@@ -1,5 +1,5 @@
 {
-  "name": "opencode-tokensaver-plugin",
+  "name": "ai-agent-token-saver-plugin",
   "version": "0.1.0",
   "type": "module",
   "private": true,

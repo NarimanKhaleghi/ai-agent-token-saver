@@ -4,8 +4,8 @@
 Usage:
   python3 scripts/rollback.py [--backup-dir DIR] [--target-prefix DIR] [--dry-run]
 
-Default backup dir: latest directory under $XDG_DATA_HOME/opencode-tokensaver/backups
-(or ~/.local/share/opencode-tokensaver/backups).
+Default backup dir: latest directory under $XDG_DATA_HOME/ai-agent-token-saver/backups
+(or ~/.local/share/ai-agent-token-saver/backups).
 
 Default target prefix: "/" (the real home directory).  Use a temporary prefix
 to rehearse a rollback against a disposable copy.
@@ -31,8 +31,8 @@ def sha256_file(path: str) -> str:
 def default_backup_root() -> str:
     data = os.environ.get("XDG_DATA_HOME")
     if data:
-        return os.path.join(data, "opencode-tokensaver", "backups")
-    return os.path.expanduser("~/.local/share/opencode-tokensaver/backups")
+        return os.path.join(data, "ai-agent-token-saver", "backups")
+    return os.path.expanduser("~/.local/share/ai-agent-token-saver/backups")
 
 
 def latest_backup(root: str) -> str:

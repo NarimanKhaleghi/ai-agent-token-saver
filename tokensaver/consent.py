@@ -42,7 +42,7 @@ def actionable_items(plan: dict) -> list[dict]:
 
 def format_plan(plan: dict) -> str:
     lines = []
-    lines.append(f"# Tokensaver plan {plan.get('plan_id')} ({plan.get('agent')}, tier {plan.get('tier')})")
+    lines.append(f"# AI Agent Token Saver plan {plan.get('plan_id')} ({plan.get('agent')}, tier {plan.get('tier')})")
     lines.append(f"Support: {plan.get('support')} | writable: {plan.get('writable')} | usage: "
                  f"{'measured' if plan.get('usage_available') else 'UNAVAILABLE'} "
                  f"({plan.get('usage_source')}) | window: {plan.get('window_days')}d")

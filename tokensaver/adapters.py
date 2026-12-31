@@ -247,7 +247,7 @@ def _scan_opencode(home: str, root: str | None = None) -> dict:
         for p in data["skills"].get("paths", []) or []:
             for s in _scan_skills_dir(str(p), "global", str(p)):
                 skills.append(s)
-    runtime_skills = os.path.join(home, ".local", "share", "opencode-tokensaver", "runtime", "skills")
+    runtime_skills = os.path.join(home, ".local", "share", "ai-agent-token-saver", "runtime", "skills")
     for sd in (os.path.join(cfg_dir, "skills"), runtime_skills):
         for s in _scan_skills_dir(sd, "global", sd):
             if not any(x["path"] == s["path"] for x in skills):

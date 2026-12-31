@@ -58,7 +58,7 @@ const CODE_RE = /^(?:\s*(?:def |class |func |fn |impl |struct |enum |trait |pub 
 function dataDir(): string {
   if (process.env.TOKENSAVER_DATA_DIR) return process.env.TOKENSAVER_DATA_DIR
   const xdg = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share")
-  return path.join(xdg, "opencode-tokensaver")
+  return path.join(xdg, "ai-agent-token-saver")
 }
 
 function loadProfile(name: string): Profile | null {

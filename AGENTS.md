@@ -1,4 +1,4 @@
-# AGENTS.md — working on opencode-tokensaver
+# AGENTS.md — working on ai-agent-token-saver
 
 Audience: coding agents (and humans) improving this repository. Read `ARCHITECTURE.md` and `INVARIANTS.md`
 before changing behavior.
