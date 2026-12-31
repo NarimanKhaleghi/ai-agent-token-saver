@@ -63,6 +63,22 @@ SKILL.md / prompt را به ایجنت می‌دهی
 
 ## شروع سریع
 
+### بهترین راه: آدرس ریپو را به ایجنتت بده
+
+این آدرس و متن زیر را به ایجنت بده:
+
+> `https://raw.githubusercontent.com/NarimanKhaleghi/opencode-tokensaver/master/SKILL.md` را بخوان و دقیقاً
+> اجرا کن. اگر نیاز به کپی محلی داری، ریپو را در یک کش خصوصی clone کن و
+> `sh scripts/bootstrap.sh --agent auto --json` را اجرا کن (فقط اسکن و پلن، بدون تغییر). inventory،
+> شواهد مصرف، اقدامات پیشنهادی، ریسک‌ها و عواقب را نشانم بده. تا زمانی که آیتم‌های مشخصی را تأیید نکردم
+> هیچ‌چیز را تغییر نده، حذف نکن یا نصب نکن. از قوی‌ترین مدل و بالاترین reasoning استفاده کن؛ بعد از اعمال
+> verify کن و در صورت افت کیفیت rollback کن.
+
+ایجنت خودش CLI را bootstrap می‌کند (فقط git و Python 3.10+، بدون pip)، اسکن فقط‌خواندنی را اجرا می‌کند،
+از تو تأیید می‌گیرد و سپس اعمال/verify می‌کند. `scripts/bootstrap.sh` به‌خودی‌خود هیچ کانفیگی را تغییر نمی‌دهد.
+
+### شروع سریع دستی
+
 ```bash
 git clone https://github.com/NarimanKhaleghi/opencode-tokensaver.git
 cd opencode-tokensaver

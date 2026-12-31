@@ -22,6 +22,22 @@ context **without losing required quality**. This file is the authority for how 
 9. **BUDGET.** Do not run paid model calls/benchmarks beyond small, user-approved bounds; never loop retries.
 10. **QUALITY FIRST.** If verification/benchmark shows regression, recommend/perform rollback; never trade required tests/security for token savings.
 
+## If you were given only the repository URL
+
+You need a local checkout (Python 3.10+ and git only; no package install is required). Prefer cloning and
+reading this file before executing anything; never pipe remote scripts into a shell.
+
+```sh
+SRC="${XDG_DATA_HOME:-$HOME/.local/share}/tokensaver-src"
+git clone --depth 1 https://github.com/NarimanKhaleghi/opencode-tokensaver.git "$SRC" 2>/dev/null || git -C "$SRC" pull --ff-only
+cd "$SRC"
+sh scripts/bootstrap.sh --agent auto --json   # read-only audit; clones/updates cache if needed
+```
+
+`scripts/bootstrap.sh` is read-only: it fetches/updates the private cache and runs `adopt` (scan + plan). It
+never installs packages and never edits any agent config. Everything below still applies: show the plan, ask
+for item approvals, then use `approve-plan`/`apply-plan`/`verify-plan`/`rollback-plan`.
+
 ## Mandatory workflow
 
 1. **Run read-only audit:**

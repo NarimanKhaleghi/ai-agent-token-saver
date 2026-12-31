@@ -33,6 +33,8 @@ class DocsAndPagesTest(unittest.TestCase):
                        "strongest model", "apply-plan", "rollback-plan"):
             self.assertIn(phrase, text, phrase)
         self.assertIn("name: tokensaver-self-optimize", text)
+        self.assertIn("scripts/bootstrap.sh", text)
+        self.assertIn("never pipe remote scripts into a shell", text)
 
     def test_readmes_bilingual_and_honest(self):
         en = open(os.path.join(ROOT, "README.md")).read()
@@ -42,6 +44,9 @@ class DocsAndPagesTest(unittest.TestCase):
             self.assertIn("SKILL.md", t)
             self.assertIn("tokensaver adopt", t)
             self.assertIn("rollback-plan", t)
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, "scripts", "bootstrap.sh")))
+        self.assertIn("scripts/bootstrap.sh", en)
+        self.assertIn("scripts/bootstrap.sh", fa)
         self.assertIn("Self-optimizing", en)
         self.assertIn("Consent first", en)
         self.assertIn("خودبهینه‌ساز", fa)

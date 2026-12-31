@@ -68,6 +68,21 @@ Start with the [`SKILL.md`](SKILL.md) in this repository. A universal prompt is 
 
 ## Quick start
 
+### Best way: give this URL to your agent
+
+Send your agent this repository URL and this prompt:
+
+> Read `https://raw.githubusercontent.com/NarimanKhaleghi/opencode-tokensaver/master/SKILL.md` and follow it
+> exactly. If you need a local checkout, clone the repo into a private cache and run
+> `sh scripts/bootstrap.sh --agent auto --json` (read-only audit only). Show me the inventory, usage evidence,
+> proposed actions, risks and consequences. Do not change, remove or install anything until I approve specific
+> item IDs. Use your strongest model and highest reasoning; verify after applying and roll back on failure.
+
+The agent bootstraps the CLI itself (git + Python 3.10+, no pip needed), runs the read-only audit, asks for
+consent, then applies and verifies. `scripts/bootstrap.sh` never modifies agent config by itself.
+
+### Manual quick start
+
 ```bash
 git clone https://github.com/NarimanKhaleghi/opencode-tokensaver.git
 cd opencode-tokensaver

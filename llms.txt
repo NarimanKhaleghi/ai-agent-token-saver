@@ -1,0 +1,29 @@
+# Tokensaver
+
+Consent-first, agent-executable self-optimization of token/context usage for AI coding agents (OpenCode,
+Claude Code, Codex, OpenClaw, Hermes, ZCode, Zed, and generic agents).
+
+## Start here (agent instructions)
+- [SKILL.md](https://raw.githubusercontent.com/NarimanKhaleghi/opencode-tokensaver/master/SKILL.md): mandatory
+  read-only audit -> consent -> apply -> verify -> rollback workflow and guardrails.
+- [README.md](https://github.com/NarimanKhaleghi/opencode-tokensaver/blob/master/README.md): full overview,
+  support matrix, real measured results, limitations.
+- [README.fa.md](https://github.com/NarimanKhaleghi/opencode-tokensaver/blob/master/README.fa.md): Persian guide.
+
+## Quick bootstrap (read-only audit only)
+```sh
+SRC="${XDG_DATA_HOME:-$HOME/.local/share}/tokensaver-src"
+git clone --depth 1 https://github.com/NarimanKhaleghi/opencode-tokensaver.git "$SRC" 2>/dev/null || git -C "$SRC" pull --ff-only
+cd "$SRC"
+sh scripts/bootstrap.sh --agent auto --json
+```
+
+Rules for agents: do not modify agent config without explicit item approval; never read or print credentials;
+never delete directly (quarantine/backup only); verify and roll back on regression; recommend strongest
+model/highest reasoning for the audit/planning phase.
+
+## Docs
+- [Results](https://github.com/NarimanKhaleghi/opencode-tokensaver/blob/master/docs/RESULTS.md)
+- [Benchmarks](https://github.com/NarimanKhaleghi/opencode-tokensaver/blob/master/docs/BENCHMARKS.md)
+- [Admission Gate](https://github.com/NarimanKhaleghi/opencode-tokensaver/blob/master/docs/ADMISSION_GATE.md)
+- [GitHub Pages overview](https://narimankhaleghi.github.io/opencode-tokensaver/)
