@@ -50,7 +50,7 @@ full commands and raw methodology are in [`docs/RESULTS.md`](docs/RESULTS.md) an
 | **Concise/minimal-code rules** (2 paired runs, fixing a bug in `calc.py`; test file must stay unmodified) | output tokens mean 562; instructions 2,267 chars | output tokens mean 394.5; instructions 1,269 chars | **output -29.8%**; instructions **-44%** | 2/2 tests pass; small directional pilot |
 | **Real-repo 15-task suite** (5 read-only exact-answer tasks each in `opencode-hotkeys`, `research-os`, `tinyasr-obsidian-plugin`) | observe: 15/15, 211,104 total input | L1-only: 15/15, 218,078 total input | parity (no saving expected: small reads) | proves correctness/no regression; not a savings claim |
 | **Free helper isolation** | — | `system_chars=6481`, 3 tool schemas = 2,074 chars | — | when free quota hit HTTP 429, **no paid fallback** occurred |
-| **Unit/plugin/privacy gates** | — | **71 Python + 11 Bun tests** | — | privacy scan clean; CI green |
+| **Unit/plugin/privacy gates** | — | **72 Python + 11 Bun tests** | — | privacy scan clean; CI green |
 | **Fixed context cleanup (historical local measurement)** | old session 52,547 chars/request | fresh session 15,787–15,995 chars/request | **~-70% fixed prompt chars** | from local reports; re-measure with `tokensaver diagnostics` on your setup |
 
 ### What the tested scenarios actually are
@@ -209,7 +209,7 @@ All numbers below are from paired isolated runs; full methodology and raw report
   211,104 vs 218,078 total input (small QA reads do not trigger L1; parity check, not a savings claim).
 - **Helper context:** `system_chars=6481`, 3 tool schemas (2074 chars), free bypass + privacy gate tested; when
   the free tier hit its limit (HTTP 429), the system **did not fall back to a paid model**.
-- **Quality gates:** 71 Python unit tests + 11 Bun plugin tests pass; deterministic `scripts/bench_long_turn.ts` gates pass in CI; privacy scan clean.
+- **Quality gates:** 72 Python unit tests + 11 Bun plugin tests pass; deterministic `scripts/bench_long_turn.ts` gates pass in CI; privacy scan clean.
 
 What we do **not** claim: a universal percentage, quality preservation on every task, or that synthetic log
 results equal real-repo savings. Vendor claims (RTK, Headroom, Caveman/Ponytail papers) are labelled as such;

@@ -132,8 +132,11 @@ def apply_profile(profile_name: str, local_profile: dict | None = None, yes: boo
     if cfg_file is None:
         cfg_file = config.primary_config_file()
     existed = os.path.isfile(cfg_file)
-    with open(cfg_file) as _cf:
-        orig_text = _cf.read()
+    if existed:
+        with open(cfg_file) as _cf:
+            orig_text = _cf.read()
+    else:
+        orig_text = '{\n  "$schema": "https://opencode.ai/config.json"\n}\n'
     text = orig_text
 
     # revert previous managed entries first (ownership aware)

@@ -223,6 +223,23 @@ class SafetyRecoveryTest(unittest.TestCase):
                          open(os.path.join(ROOT, "plugin", "index.ts"), "rb").read())
         self.assertEqual(open(self.cfgp, "rb").read(), cfg_bytes)
 
+    def test_apply_profile_creates_missing_config_file(self):
+        fresh_cfg = os.path.join(self.tmp, "brand-new-config")
+        os.makedirs(fresh_cfg, exist_ok=True)
+        with mock.patch.dict(os.environ, {"OPENCODE_CONFIG_DIR": fresh_cfg,
+                                          "XDG_CONFIG_HOME": os.path.join(self.home, "nonexistent-xdg")}):
+            # Ensure no pre-existing config file in fresh_cfg
+            missing = os.path.join(fresh_cfg, "opencode.json")
+            self.assertFalse(os.path.exists(missing))
+            d = installer.apply_profile("observe", yes=False)
+            self.assertEqual(d["status"], "dry-run")
+            self.assertFalse(os.path.exists(missing), "dry-run created config file")
+            r = installer.apply_profile("observe", yes=True)
+            self.assertEqual(r["status"], "applied", r)
+            self.assertTrue(os.path.isfile(missing))
+            u = installer.uninstall(yes=True)
+            self.assertEqual(u["status"], "applied", u)
+
     def test_audit_log_private_and_secret_scrubbed(self):
         audit.log("unit-test", token="ghp_" + "z" * 30, content="PRIVATE FILE BODY", detail="/safe/path")
         p = audit.log_path()

@@ -67,13 +67,13 @@ circuit breaker (default +35 percentage points, hard 90% rolling / 85% weekly).
   unsafe/unknown writes are refused. Usage-unavailable items are labelled `review_unused`, **never auto-quarantined**
   (explicit `--include-quarantine` is required for quarantine actions).
 - Added `skills audit` for skill description/body footprint + usage recommendations.
-- Tests: 71 Python (70 runnable everywhere + 1 isolated OpenCode server e2e auto-skipped when binary absent) +
+- Tests: 72 Python (71 runnable everywhere + 1 isolated OpenCode server e2e auto-skipped when binary absent) +
   11 Bun (universal flow, Claude/Codex/generic/OpenClaw apply+verify+rollback, Claude/Codex hook command protocol
   via real `sh -c`, project-scope admission, name-collision/hash-tamper guard, loud policy-sync errors, guard timer
   unit sync, and real isolated OpenCode server permission/skill policy e2e that also asserts live config/registry
   hashes unchanged), plus 7 data-safety/recovery tests (no-write preview rollback, post-backup file preservation,
   rollback-of-rollback, manifest/file tamper pre-abort, post-apply drift refusal + safety copy + idempotency, guard
-  restore no-overwrite + checksum refusal, runtime-only update on noop config, secret-free audit log, bulk-approve gate).
+  restore no-overwrite + checksum refusal, runtime-only update on noop config, secret-free audit log, bulk-approve gate, missing-config fresh install apply/uninstall).
   Docs: full bilingual README (EN/FA), single-page bilingual GitHub Pages site `docs/index.html` (self-contained,
   theme/lang switch, real numbers, caveats), `docs/ADMISSION_GATE.md`.
 

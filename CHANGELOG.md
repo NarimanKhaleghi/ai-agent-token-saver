@@ -29,7 +29,7 @@
     is idempotent. `sync_policies` backs up `registry.json` alongside config and validates JSONC before writing.
   - Guard archives record hashes in `moves.jsonl` with `guard --restore` / `--list-archive` (no-overwrite, hash
     verification, dry-run unless `--yes`). `approve-plan --all` requires `--yes`. Added secret-free `audit.py` log.
-- Tests: 71 Python + 11 Bun; deterministic long-turn CI gate; privacy scan clean.
+- Tests: 72 Python + 11 Bun; deterministic long-turn CI gate; privacy scan clean.
 
 ## Unreleased (2026-12-31 enforcement pass)
 
