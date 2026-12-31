@@ -61,3 +61,17 @@ previous owned entries first (preserving any user-modified ones), then applying 
   `$XDG_DATA_HOME/opencode-tokensaver/local-profile.json` (mode 0600). Contains machine-specific choices
   (default model, agent thresholds, free-pool policy). Never committed (`.gitignore`).
 - Reports and backups live under `$XDG_DATA_HOME/opencode-tokensaver/` (0700) and are never in git.
+
+
+## Universal adapter layer (self-optimization)
+
+- `tokensaver/adapters.py` detects agent environments and returns a read-only inventory; only OpenCode is
+  writable (managed backup/apply/rollback). Claude Code, Codex, OpenClaw, Hermes, ZCode, Zed and generic roots
+  are read-only/advisory with fixture tests.
+- `usage.py` attaches measured usage from OpenCode SQLite or JSONL transcripts; unavailable usage is labelled
+  `unavailable` and never treated as unused.
+- `planner.py` builds SHA-256-integrity plans with per-item evidence, tier, risk, consequence and applicability.
+- `consent.py` records explicit item approvals; `apply_plan.py` only applies approved, applicable items using
+  backups/quarantine and supports `rollback_plan`; `verify.py` checks applied state and config parse.
+- Root `SKILL.md` is the agent-facing protocol (audit first, ask, apply only approved, verify/rollback,
+  evidence labels, strongest-model recommendation). `skills_audit.py` optimizes skills safely.

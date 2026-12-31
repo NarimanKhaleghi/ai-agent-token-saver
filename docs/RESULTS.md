@@ -6,7 +6,7 @@ circuit breaker (default +35 percentage points, hard 90% rolling / 85% weekly).
 
 ## Automated checks
 
-- `python3 -m unittest discover -s tests`: 45 tests pass (JSONC, managed install/uninstall/repair, profiles,
+- `python3 -m unittest discover -s tests`: 57 tests pass (JSONC, managed install/uninstall/repair, profiles,
   free-pool privacy/region/selection, guard safety, pre-existing ownership, fail-closed breaker, privacy scan,
   15-task real-repo manifest invariants, admission gate/quarantine/policies/review cache, pricing estimates,
   lazy capabilities skill index + ephemeral stdio MCP client).
@@ -51,6 +51,22 @@ circuit breaker (default +35 percentage points, hard 90% rolling / 85% weekly).
   (before the limit) measured 6481 system chars, 3 tool schemas (2074 chars), free bypass and privacy gate pass.
 - L2/warming/compaction decisions unchanged: no blind warming/background changes without provider TTL and A/B
   evidence; L2 remains documented as provisional/cache-aware.
+
+## Universal agent self-optimization toolkit (final pass)
+
+- Added root `SKILL.md` (agent self-optimization protocol with strict guardrails), universal prompt in
+  `integrations/README.md`, and `pyproject.toml` (`pipx install .` exposes `tokensaver`).
+- Added adapters: OpenCode (full read/write + SQLite usage), Claude Code and Codex CLI (read-only scan + JSONL
+  usage), OpenClaw/Hermes/ZCode/Zed discovery, generic root scanner. Read-only adapters are fail-closed for
+  writes: plans are advisory only.
+- Added read-only `adopt`/`scan`/`propose` → explicit per-item `approve-plan` → `apply-plan` (backup/quarantine)
+  → `verify-plan` → `rollback-plan` flow. Plan integrity is SHA-256 checked; unapproved items are skipped;
+  unsafe/unknown writes are refused. Usage-unavailable items are labelled `review_unused`, **never auto-quarantined**
+  (explicit `--include-quarantine` is required for quarantine actions).
+- Added `skills audit` for skill description/body footprint + usage recommendations.
+- Tests: 57 Python + 8 Bun (universal flow, guardrails, plan integrity, rollback, claude/codex/generic fixtures,
+  HTML/README bilingual checks). Docs: full bilingual README (EN/FA), single-page bilingual GitHub Pages site
+  `docs/index.html` (self-contained, theme/lang switch, real numbers, caveats), `docs/ADMISSION_GATE.md`.
 
 ## Privacy gate checks
 

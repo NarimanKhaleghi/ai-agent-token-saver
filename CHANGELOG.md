@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased (2026-12-31 universal self-optimization)
+
+- Root `SKILL.md` protocol + universal prompt + `pyproject.toml`.
+- Adapters (OpenCode full, Claude Code/Codex JSONL read-only, OpenClaw/Hermes/ZCode/Zed discovery, generic)
+  with usage collection and read-only/advisory fail-closed writes.
+- Consent-first plan flow: `adopt`/`scan`/`propose` → `approve-plan` → `apply-plan` → `verify-plan` →
+  `rollback-plan`; SHA-256 plan integrity, backups/quarantine, no auto-quarantine without explicit flag.
+- `skills audit`, bilingual README (EN/FA), bilingual self-contained GitHub Pages `docs/index.html`.
+- Tests: 57 Python + 8 Bun.
+
 ## Unreleased (2026-12-31 final pass)
 
 - Removed the redundant `quality` primary agent and its CLI/state; only OpenCode/OpenCode Go and the optional

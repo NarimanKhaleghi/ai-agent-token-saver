@@ -1,85 +1,228 @@
-# opencode-tokensaver — راهنمای فارسی
+# Tokensaver
 
-بهینه‌ساز امن و برگشت‌پذیر مصرف توکن و سهمیهٔ OpenCode V2.
+[English](README.md) | **فارسی** · [معرفی تعاملی (GitHub Pages)](https://narimankhaleghi.github.io/opencode-tokensaver/)
 
-## اصول ایمنی
+[![CI](https://github.com/NarimanKhaleghi/opencode-tokensaver/actions/workflows/ci.yml/badge.svg)](https://github.com/NarimanKhaleghi/opencode-tokensaver/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 
-- پیش‌فرض نصب **فقط پیش‌نمایش (dry-run)** است؛ بدون `--yes` هیچ فایلی تغییر نمی‌کند.
-- پروفایل پیش‌فرض `observe` است: فقط اندازه‌ها را محلی ثبت می‌کند و هیچ پیام، مدل، MCP، اسکیل یا `AGENTS.md`
-  شما را تغییر نمی‌دهد.
-- فایل `AGENTS.md` شما هرگز بازنویسی نمی‌شود؛ راهنمای کوتاه خودِ پکیج در فایل جداگانه‌ای از طریق کلید رسمی
-  `instructions` افزوده می‌شود.
-- `opencode.json` با ویرایشگر JSONC جراحی‌شده تغییر می‌کند (کامنت‌ها و کلیدهای نامرتبط دست‌نخورده می‌مانند) و هر
-  تغییر در `managed-state.json` ثبت می‌شود؛ `uninstall` فقط چیزهایی را برمی‌گرداند که هنوز دقیقاً همان مقدار
-  نوشته‌شدهٔ ما هستند. اگر خودتان بعداً مقداری را عوض کرده باشید، دست‌نخورده می‌ماند.
-- مدل‌های آموزشی/Contributor به‌صورت پیش‌فرض خاموش‌اند؛ محدودیت‌های منطقه‌ای هرگز دور زده نمی‌شوند و
-  `Use balance` هرگز روشن نمی‌شود.
-- قبل از هر تغییر بکاپ با مجوز 0700/0600 گرفته می‌شود؛ `./rollback.sh` کل تغییرات را برمی‌گرداند.
+**این را به ایجنت کدنویسی‌ات بده تا مصرف توکن خودش را بهینه کند — با نظارت و تأیید تو، و با شاهد و عدد واقعی.**
 
-## نصب سریع
+Tokensaver یک ابزار و پروتکل **خودبهینه‌سازی consent-first** برای ایجنت‌های کدنویسی است. ایجنت خودش MCPها،
+اسکیل‌ها، پلاگین‌ها، instructionها، agentها و لاگ‌های مصرف خودش را اسکن می‌کند، می‌سنجد چه چیزی واقعاً توکن
+مصرف می‌کند و بهینه‌سازی‌های مرحله‌به‌مرحله پیشنهاد می‌دهد. **هیچ چیزی بدون تأیید صریح تو نصب، حذف یا ویرایش
+نمی‌شود** و هر تغییر backup، تست و rollback دارد.
 
-```bash
-git clone <REPO_URL> opencode-tokensaver
-cd opencode-tokensaver
+> **خودبهینه‌ساز است، نه فقط فشرده‌ساز:** یک Skill/دستور به ایجنت می‌دهی؛ ایجنت خودش audit می‌کند، عواقب را
+> توضیح می‌دهد، از تو تأیید می‌گیرد، اعمال می‌کند، کیفیت را تأیید می‌کند و اعداد واقعی را گزارش می‌دهد.
 
-python3 install.py --profile observe          # فقط پیش‌نمایش diff
-python3 install.py --profile conservative --yes
-python3 -m tokensaver status
-python3 -m tokensaver quota
-python3 -m tokensaver audit
+---
+
+## چرا این ابزار؟
+
+| اصل | معنی در عمل |
+|---|---|
+| **اول اجازه** | `adopt`/`scan`/`propose` فقط‌خواندنی‌اند؛ `apply-plan` فقط آیتم‌های تأییدشده را تغییر می‌دهد. |
+| **حذف خاموش ممنوع** | حذف‌ها به quarantine/آرشیو می‌روند، backup دارند و با `rollback-plan` برمی‌گردند. |
+| **اندازه‌گیری، نه حدس** | استفاده از لاگ/دیتابیس واقعی؛ اگر داده نبود `usage_unavailable` علامت می‌خورد و «بی‌استفاده» فرض نمی‌شود. |
+| **گیت کیفیت** | تغییرات verify می‌شوند؛ نتایج A/B صادقانه (شامل نویز/شکست) گزارش می‌شوند. |
+| **بدون دسترسی به کلیدها** | `auth.json`، `.env`، توکن‌ها و secrets هرگز خوانده/چاپ/کپی نمی‌شوند. |
+| **قابل استفاده برای هر ایجنت** | یک CLI + یک `SKILL.md` استاندارد؛ adapter اوپن‌کد کامل (نوشتن)، Claude Code/Codex/سایرین اسکن و مشاوره. |
+| **راهنمای مدل قوی** | Skill صریحاً می‌گوید مرحلهٔ اسکن/تحلیل/تصمیم با قوی‌ترین مدل و بالاترین reasoning انجام شود. |
+
+---
+
+## چطور کار می‌کند؟
+
+```
+SKILL.md / prompt را به ایجنت می‌دهی
+        │
+        ▼
+[1] اسکن فقط‌خواندنی: tokensaver adopt --agent auto
+    inventory: مهارت‌ها، MCP، پلاگین، instruction، agent، تنظیمات، usage
+        │
+        ▼
+[2] پلن با شاهد: اقدام، ریسک، عاقبت، rollback، تخمین اثر
+        │
+        ▼
+[3] تو آیتم‌های مشخص را تأیید می‌کنی (هیچ تغییر پنهانی نیست)
+        │
+        ▼
+[4] اعمال: backup + نوشتن atomic + آرشیو quarantine
+        │
+        ▼
+[5] verify + بنچمارک کوتاه؛ rollback در صورت افت
+        │
+        ▼
+[6] گزارش: چه تغییر کرد، شاهد، نتیجهٔ تست، دستور rollback
 ```
 
-بازگشت: `./rollback.sh` یا `python3 uninstall.py --yes`.
+از [`SKILL.md`](SKILL.md) شروع کن. یک prompt جهانی هم در [`integrations/README.md`](integrations/README.md) هست.
 
-## پروفایل‌ها
+---
 
-| پروفایل | فشرده‌سازی خروجی جدید (L1) | فشرده‌سازی تاریخچهٔ قدیمی (L2) | مناسب برای |
-|---|---|---|---|
-| `observe` | خاموش | خاموش | اندازه‌گیری اولیه |
-| `conservative` | فقط خروجی‌های بزرگ shell/execute برای مدل‌های پولی؛ اصل کامل ذخیره | خاموش | شروع بهینه‌سازی کم‌ریسک |
-| `balanced` | آستانه کمتر | نتایج قدیمی ابزار با اشاره‌گر پایدار و قابل بازیابی | بعد از قبولی بنچمارک |
-| `lab` | تهاجمی | تهاجمی | فقط آزمایش |
+## شروع سریع
 
-**نشست‌های مدل‌های رایگان به‌طور پیش‌فرض از فشرده‌سازی معاف‌اند** تا متن کامل را برای دقت بالاتر ببینند.
+```bash
+git clone https://github.com/NarimanKhaleghi/opencode-tokensaver.git
+cd opencode-tokensaver
 
-## بازیابی خروجی‌های فشرده
+python3 -m tokensaver adapters detect
+python3 -m tokensaver adopt --agent auto --days 14 --tier 2
+python3 -m tokensaver approve-plan <plan.json> --items <id1,id2>
+python3 -m tokensaver apply-plan <plan.json> --yes
+python3 -m tokensaver verify-plan <plan.json> --json
+python3 -m tokensaver rollback-plan <plan.json> --yes
+```
 
-هر خروجی فشرده با عبارت `[tokensaver]` شروع می‌شود و مسیر فایل اصلی بایت‌به‌بایت، تعداد خطوط، حجم و sha256 را
-می‌دهد. برای دیدن جزئیات از `read` با `offset`/`limit` یا `sed -n 'X,Yp'` استفاده کنید. هیچ ابزار جدیدی به
-اسکیمای ابزارها اضافه نمی‌شود.
+نصب اختیاری CLI: `pipx install .` (Python 3.10+؛ فقط stdlib).
+برای OpenCode نصب‌کنندهٔ پروفایل هم موجود است:
 
-## ماندگاری بعد از آپدیت یا حذف OpenCode
+```bash
+python3 install.py --profile observe          # فقط diff
+python3 install.py --profile conservative --yes
+python3 install.py --profile balanced --yes
+```
 
-- کد و پروفایل‌ها در `~/.local/share/opencode-tokensaver/runtime/` خارج از پوشه‌های بستهٔ OpenCode نگهداری
-  می‌شوند.
-- پروفایل‌ها `update: "notify"` می‌گذارند تا آپدیت خودکار بی‌خبر رخ ندهد؛
-  `python3 -m tokensaver upgrade-opencode` پوششی امن (بکاپ + آپدیت رسمی + تست ایزوله) است و
-  `python3 -m tokensaver repair --yes` فایل‌های runtime و اتصال‌های managed را برمی‌گرداند.
-- اگر API نسخهٔ آینده عوض شود، پلاگین در `setup()` نبود hookها را تشخیص می‌دهد و بدون خطا به حالت عبور مستقیم
-  (بدون تغییر درخواست‌ها) می‌رود.
-- بعد از حذف و نصب دوبارهٔ OpenCode فقط کافی است پکیج را دوباره نصب کنید:
-  `python3 install.py --profile balanced --yes`، `python3 install.py --from-saved-profile --yes` یا برای پروفایل
-  شخصی محلی `python3 -m tokensaver apply-local --yes`.
-- دستورهای تشخیص/کنترل: `doctor`، `bypass on|off --yes`، `tune --propose` و `freepool --probe/--apply`.
+---
 
-## استخر مدل‌های رایگان و ساب‌ایجنت سبک
+## چه چیزهایی را بهینه می‌کند؟
 
-`python3 -m tokensaver freepool` کاتالوگ زندهٔ مدل‌ها را می‌خواند و برای هر مدل رایگان `tools`، `context`،
-`training`، `zdr`، `limited_regions` و سلامت/کول‌داون را ثبت می‌کند. مدل‌های `limited_regions` مسدود و مدل‌های
-`training` فقط برای دادهٔ عمومی مجازند (تا وقتی صراحتاً سیاست عوض شود). `freepool --probe` سه آزمون ایزولهٔ
-عمومی (متن، استخراج canary و tool-write) را اجرا می‌کند و `freepool --apply` مدل سالم را با مسیر managed و بکاپ
-روی ساب‌ایجنت می‌گذارد. یک پروفایل محلی می‌تواند ساب‌ایجنت `tokensaver-light` را با مدل رایگان سالم برای
-کارهای سبک و عمومی فعال کند.
+| لایه | کار | محل |
+|---|---|---|
+| **خروجی** | قواعد concise + کد کمینه/برنامه‌ریزی؛ حفظ کد/خطا/تست/امنیت | instruction پروفایل OpenCode |
+| **خروجی ابزار (L1)** | فشرده‌سازی برگشت‌پذیر خروجی بزرگ shell/execute/read/webfetch؛ محافظت کد/JSON/diff/YAML؛ ذخیرهٔ اصل با SHA-256 | پلاگین OpenCode |
+| **تاریخچه (L2)** | جایگزینی قطعی tool-resultهای قدیمی (opt-in؛ ریسک cache مستند) | پلاگین OpenCode |
+| **context/compaction** | keep/buffer و tool_output؛ audit ثابت‌ها؛ inventory اسکیل/MCP | پروفایل‌های OpenCode |
+| **اسکیل‌ها** | هزینهٔ description در هر step و body پس از load؛ بررسی بی‌استفاده/تکراری؛ کوتاه‌سازی با تأیید | `skills audit` و planner |
+| **MCP/قابلیت‌ها** | catalog سبک، MCP موقت stdio، Admission Gate و policy allowlist | `capabilities` و `admission` |
+| **هزینه/کش** | تخمین هزینه با قیمت کاتالوگ و multiplier، تفکیک cache و breaker fail-closed | `bench`، `diagnostics`، `models` |
+| **تأیید کیفیت** | تست‌های واحد/یکپارچه، privacy scan، بنچمارک ایزوله، A/B جفت‌شده و rollback | `tests/`، `bench`، `verify-plan` |
 
-## بنچمارک و بودجهٔ سهمیه
+### سطوح بهینه‌سازی
 
-`python3 -m tokensaver bench` در HOME موقت ایزوله اجرا می‌شود و قبل از هر اجرای مدل پولی وضعیت سهمیه را
-می‌خواند؛ با افزایش بیش از ۳۵ واحد درصد پنجرهٔ ۵ ساعته یا رسیدن به سقف‌های ایمنی (۹۰٪ پنجره/۸۵٪ هفتگی)
-اجراهای مدلی متوقف می‌شوند.
+| Tier | محدوده | امنیت |
+|---|---|---|
+| **0** | فقط اسکن/گزارش | بدون تغییر |
+| **1** | قواعد خروجی، `update: notify`، پیش‌فرض‌های context-safe | بدون حذف |
+| **2** | بهینه‌سازی اسکیل، بررسی MCP، lazy/quarantine با تأیید | backup + rollback؛ unknown ≠ unused |
+| **3** | L1/L2 برگشت‌پذیر، cache/compaction، policy allowlist، helper | نوشتن adapter + گیت بنچمارک |
+| **4** | آستانه‌های تهاجمی/ابزار آزمایشی | فقط A/B ایزوله + تأیید صریح؛ پیش‌فرض خاموش |
 
-## انتشار روی گیت‌هاب
+---
 
-- لایسنس MIT.
-- CI: تست‌های پایتون، تست‌های Bun پلاگین و اسکن `scripts/check_privacy.py` برای جلوگیری از ورود مسیر/ایمیل
-  شخصی یا راز.
-- پیشنهاد: ابتدا ریپوی خصوصی بسازید، سپس پس از بازبینی عمومی کنید.
+## ایجنت‌های پشتیبانی‌شده
+
+| ایجنت | تشخیص | شاهد مصرف | اعمال | وضعیت |
+|---|---|---|---|---|
+| **OpenCode** | config/data dirs | SQLite session/tool DB | اعمال کامل + rollback + policy | **کامل (تست‌شده)** |
+| **Claude Code** | `~/.claude`، `CLAUDE_CONFIG_DIR`، `~/.claude.json` | JSONL transcript در صورت وجود | مشاوره/فقط‌خواندنی | adapter + fixture |
+| **Codex CLI** | `~/.codex`، `CODEX_HOME` | JSONL logs در صورت وجود | مشاوره/فقط‌خواندنی | adapter + fixture |
+| **OpenClaw / Hermes / ZCode / Zed** | env/مسیر یا `--root` | JSONL logs در صورت وجود | مشاوره/فقط‌خواندنی | discovery + fixture |
+| **Generic** | `--root PATH` | در صورت وجود log | مشاوره/فقط‌خواندنی | همیشه |
+
+**شفافیت:** فقط adapter اوپن‌کد در این نسخه نوشتن خودکار دارد. بقیه inventory/usage/plan فقط‌خواندنی می‌دهند و
+فرمت ناشناخته fail-closed است (هیچ نوشتنی انجام نمی‌شود).
+
+---
+
+## نتایج واقعی اندازه‌گیری‌شده
+
+همهٔ اعداد از اجراهای paired ایزوله هستند؛ روش و گزارش کامل در [`docs/RESULTS.md`](docs/RESULTS.md)،
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) و گزارش‌های محلی موجود است.
+
+- **`log_canary` (paid `deepseek-v4.1-flash#low`، ۳ اجرای جفت‌شده):** observe ~۵۷.۹k پایدار؛ میانهٔ l1-only
+  **۲۸.۴k (~-۵۰.۹٪)**؛ دو جفت ~۵۱٪ و یک outlier ۴-step ~۳۱٪؛ همه exact.
+- **L2 چندنوبتی (۳ جفت):** turn سوم **-۶۷٪ تا -۷۳٪** با بازیابی exact، ولی مجموع end-to-end نویزی بود؛
+  **به‌عنوان پیش‌فرض عمومی promote نشد**.
+- **A/B قواعد خروجی (۲ جفت، تسک رفع باگ):** همهٔ تست‌ها پاس، تست‌ها دست‌نخورده؛ میانگین output توکن‌ها
+  **۵۶۲ → ۳۹۴.۵ (~-۳۰٪)**؛ فایل instructions از **۲۲۶۷ به ۱۲۶۹ کاراکتر**. (pilot کوچک؛ جهت‌نما.)
+- **مجموعهٔ ۱۵ تسک واقعی روی ۳ ریپو:** **۱۵/۱۵ پاس** در observe و l1-only؛ ۲۱۱٬۱۰۴ vs ۲۱۸٬۰۷۸ توکن
+  (تسک‌های QA کوچک L1 را فعال نمی‌کنند؛ تست برابری کیفیت).
+- **Helper:** `system_chars=6481`، ۳ tool schema (۲۰۷۴ کاراکتر)؛ در خطای ۴۲۹ سهمیهٔ رایگان، **هیچ fallback
+  پولی رخ نداد**.
+- **تست‌ها:** ۵۷ تست Python + ۸ تست Bun؛ privacy scan پاک؛ CI سبز.
+
+ادعا نمی‌کنیم: درصد جهانی، حفظ کیفیت در همهٔ تسک‌ها، یا برابری نتیجهٔ log ساختگی با ریپوی واقعی. ادعاهای
+vendor جدا برچسب می‌خورند؛ RTK با بنچمارک مستقل رد شد (+۷.۶٪ هزینه) و ابزارهای بیرونی بدون برد خالص فعال نشدند.
+
+---
+
+## گاردریل‌ها
+
+- `adopt`/`scan`/`propose` هرگز config را تغییر نمی‌دهند.
+- `apply-plan` آیتم‌های تأییدنشده را رد می‌کند، adapter ناشناخته/غیرقابل‌نوشتن را fail می‌کند و پلن دست‌خورده
+  (hash نامعتبر) را نمی‌پذیرد.
+- تغییرات atomic با backup هستند و `rollback-plan` آن‌ها را برمی‌گرداند.
+- گزارش‌ها در مسیر خصوصی 0700/0600 ذخیره می‌شوند و رازها هرگز خوانده نمی‌شوند.
+- Skill صریحاً می‌گوید: اول بپرس، در خطا توقف کن، شاهد را برچسب بزن، عدد بی‌شاهد نگو، و برای تحلیل/تصمیم از
+  قوی‌ترین مدل و بالاترین reasoning استفاده کن.
+
+---
+
+## جزئیات پلاگین OpenCode
+
+- **L1:** فشرده‌سازی برگشت‌پذیر output بزرگ غیرکد برای `shell`/`execute`/`read`/`webfetch`؛ ذخیرهٔ اتمیک و
+  تأیید SHA-256 اصل قبل از pointer؛ retention.
+- **L2:** pointer قطعی برای tool-resultهای قدیمی (opt-in + ریسک cache).
+- **Privacy gate:** برای helperهای رایگان/عمومی، بسته‌های حاوی secret/مسیر خصوصی/email/کد/دیتای مبهم با
+  refusal امن جایگزین می‌شوند؛ tool-resultهای عمومی خود helper دوباره بلاک نمی‌شوند.
+- **Admission Gate:** quarantine، اسکن امنیتی/لایسنس، اندازه‌گیری footprint، بررسی اختیاری مدل قوی با کش،
+  sandbox probe برای MCP/plugin، و policy allowlist (`mcp.use`/`skill.use`/`plugin.use`).
+- **Lazy capabilities:** جستجوی سبک اسکیل + نمایش on-demand + MCP stdio موقت (`list/inspect/call`).
+- **هزینه:** `bench`/`diagnostics` قیمت تخمینی دلاری با multiplier و تفکیک cache/output/reasoning می‌دهند.
+- **ایمنی:** backup، uninstall مدیریت‌شده، tombstone guard، update checker، `doctor`، پنل فقط‌خواندنی، rollback.
+
+پروفایل‌ها: `observe`، `conservative`، `balanced`، `lab`، `l1-only`، `l2-only`.
+
+---
+
+## CLI (خلاصه)
+
+```bash
+tokensaver adopt --agent auto --tier 2
+tokensaver scan --json
+tokensaver propose --agent opencode --tier 2
+tokensaver approve-plan <plan> --items id1,id2
+tokensaver apply-plan <plan> --yes
+tokensaver verify-plan <plan> --json
+tokensaver rollback-plan <plan> --yes
+tokensaver skills audit [--json]
+tokensaver adapters detect
+tokensaver admission status|sync-policies
+tokensaver admit skill <path> [--yes]
+tokensaver capabilities search "<need>"
+tokensaver capabilities mcp-list --command "..."
+tokensaver doctor
+tokensaver bench --task log_canary --model ... --profile observe,l1-only
+tokensaver bench --task real_repo_suite --manifest benchmarks/real_repos.json --repo ...
+```
+
+دستورهای چرخهٔ OpenCode: `status`, `quota`, `audit`, `diagnostics`, `backup`, `rollback`, `validate`, `install`,
+`apply-local`, `uninstall`, `repair`, `freepool`, `models`, `bench`, `bypass`, `guard`, `admission`,
+`capabilities`, `upgrade-opencode`, `tune`, `panel`, `updates`.
+
+---
+
+## تست و توسعه
+
+```bash
+python3 -m unittest discover -s tests -v     # ۵۷ تست
+(cd plugin && bun test ../tests/plugin_probe.test.ts)  # ۸ تست
+python3 scripts/check_privacy.py .
+```
+
+CI شامل تست‌های واحد، privacy scan، اعتبارسنجی پروفایل، تست Bun پلاگین و چرخهٔ نصب/حذف روی HOME موقت است.
+مستندات معماری/پژوهش/نتایج: [`ARCHITECTURE.md`](ARCHITECTURE.md)، [`docs/RESEARCH.md`](docs/RESEARCH.md)،
+[`docs/RESULTS.md`](docs/RESULTS.md)، [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+
+## محدودیت‌ها / موارد عمداً غیرفعال
+
+- فقط OpenCode نوشتن کامل دارد؛ ایجنت‌های دیگر تا تست write adapter فقط‌خواندنی‌اند.
+- `warming` و تغییر `compaction.background`/مدل compaction بدون TTL provider و شاهد paired فعال نشده‌اند.
+- ابزارهای بیرونی (RTK، Headroom، DCP، SuperCompress و ...) زنده فعال نیستند؛ تست‌ها/دلایل در docs ثبت شده.
+- Admission برای MCPهای remote/auth-dependent تا زمان sandbox probe در `pending` می‌ماند.
+
+## مجوز
+
+MIT © Nariman Khaleghi — [`LICENSE`](LICENSE)

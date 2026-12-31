@@ -15,6 +15,14 @@ from . import panel as panel_mod
 from . import doctor as doctor_mod
 from . import admission as admission_mod
 from . import capabilities as cap_mod
+from . import adapters as adapters_mod
+from . import usage as usage_mod
+from . import planner as planner_mod
+from . import consent as consent_mod
+from . import apply_plan as apply_mod
+from . import verify as verify_mod
+from . import report as report_mod
+from . import skills_audit as skills_audit_mod
 from . import backup, config, freepool, guard as guard_mod, installer, managed, profiles, quota
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -322,6 +330,134 @@ def cmd_capabilities(a):
     return 0
 
 
+def cmd_adapters(a):
+    if getattr(a, "action", "list") == "detect":
+        det = adapters_mod.detect_agents()
+        res = {"detected": det, "adapters": adapters_mod.list_adapters()}
+    else:
+        res = adapters_mod.list_adapters()
+    if getattr(a, "json", False):
+        _print(res, True)
+    else:
+        if isinstance(res, dict) and "detected" in res:
+            print("detected:", ", ".join(res["detected"]) or "(none; use --root or generic)")
+            res = res["adapters"]
+        for x in res:
+            print(f"{x['id']:12} {x['support']:10} writable={x['writable']!s:5} {x['name']}")
+    return 0
+
+
+def _scan_plan(a):
+    return planner_mod.scan_and_plan(agent=getattr(a, "agent", "auto"), home=getattr(a, "home", None),
+                                     root=getattr(a, "root", None), tier=getattr(a, "tier", 2),
+                                     days=getattr(a, "days", 14),
+                                     include_quarantine=bool(getattr(a, "include_quarantine", False)))
+
+
+def cmd_adopt(a):
+    scan, usage, plan = _scan_plan(a)
+    path = planner_mod.save_plan(plan)
+    if getattr(a, "format", "md") == "json" or getattr(a, "json", False):
+        out = {"plan_id": plan["plan_id"], "plan_path": path, "plan": plan, "scan": scan, "usage": usage,
+               "notice": "READ-ONLY: no agent config was modified. Approve items explicitly, then apply-plan."}
+        _print(out, True)
+    else:
+        print(report_mod.render_markdown(scan, usage, plan))
+        print(f"\nPlan saved: {path}")
+        print("READ-ONLY: no agent config was modified. Approve with `approve-plan <plan> --items ...`, then `apply-plan <plan> --yes`.")
+    return 0
+
+
+def cmd_scan(a):
+    sc = adapters_mod.scan(agent=getattr(a, "agent", "auto"), home=getattr(a, "home", None), root=getattr(a, "root", None))
+    us = usage_mod.collect(sc["agent"], sc, days=getattr(a, "days", 14))
+    usage_mod.enrich(sc, us)
+    out = {"scan": sc, "usage": us}
+    if getattr(a, "json", False):
+        _print(out, True)
+    else:
+        print(json.dumps({"agent": sc["agent"], "name": sc["name"], "support": sc["support"],
+                          "skills": len(sc["skills"]), "mcp": len(sc["mcp"]),
+                          "instructions": len(sc["instructions"]), "plugins": len(sc["plugins"]),
+                          "usage_available": us.get("available"), "usage_source": us.get("source")}, indent=2))
+    if getattr(a, "save", None):
+        os.makedirs(os.path.dirname(os.path.abspath(a.save)), mode=0o700, exist_ok=True)
+        with open(a.save, "w") as f:
+            json.dump(out, f, indent=2, ensure_ascii=False)
+        os.chmod(a.save, 0o600)
+    return 0
+
+
+def cmd_propose(a):
+    scan, usage, plan = _scan_plan(a)
+    path = planner_mod.save_plan(plan)
+    if getattr(a, "format", "md") == "json" or getattr(a, "json", False):
+        _print({"plan_id": plan["plan_id"], "plan_path": path, "plan": plan}, True)
+    else:
+        print(consent_mod.format_plan(plan))
+        print(f"\nPlan saved: {path}")
+    return 0
+
+
+def cmd_approve_plan(a):
+    res = consent_mod.approve_plan(a.plan, items=(a.items or "").split(",") if a.items else None,
+                                   approve_all=bool(a.all), by=getattr(a, "by", None) or "user")
+    if a.json:
+        _print(res, True)
+    else:
+        print(f"approved {len(res['approved'])} item(s) in plan {res['plan_id']}: {', '.join(res['approved']) or '(none)'}")
+    return 0
+
+
+def cmd_apply_plan(a):
+    res = apply_mod.apply_plan(a.plan, yes=bool(a.yes))
+    if a.json:
+        _print(res, True)
+    else:
+        print(("DRY RUN — add --yes to apply" if not a.yes else "APPLIED"))
+        for c in res.get("changes", []):
+            print("  change:", c)
+        for e in res.get("errors", []):
+            print("  error:", e)
+        if res.get("skipped_unapproved"):
+            print("  skipped (not approved):", ", ".join(res["skipped_unapproved"]))
+    return 0 if not res.get("errors") else 2
+
+
+def cmd_rollback_plan(a):
+    res = apply_mod.rollback_plan(a.plan, yes=bool(a.yes))
+    if a.json:
+        _print(res, True)
+    else:
+        print("DRY RUN — add --yes to restore" if not a.yes else "ROLLED BACK")
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+    return 0 if not res.get("errors") else 2
+
+
+def cmd_verify_plan(a):
+    res = verify_mod.verify_plan(a.plan)
+    if a.json:
+        _print(res, True)
+    else:
+        print("verify:", "OK" if res["ok"] else "FAILED")
+        for c in res["checks"]:
+            print(("OK  " if c["ok"] else "FAIL"), c["name"], c.get("detail"))
+    return 0 if res["ok"] else 2
+
+
+def cmd_skills(a):
+    if getattr(a, "action", "audit") == "audit":
+        data = skills_audit_mod.audit(agent=getattr(a, "agent", "auto"), home=getattr(a, "home", None),
+                                      root=getattr(a, "root", None), days=getattr(a, "days", 14))
+        if getattr(a, "json", False):
+            _print(data, True)
+        else:
+            print(skills_audit_mod.audit_markdown(data))
+    else:
+        print("use `tokensaver skills audit`; for applying changes use adopt/propose + approval")
+    return 0
+
+
 def cmd_admit(a):
     man = admission_mod.evaluate(
         a.kind, a.source, name=a.name, scope=a.scope,
@@ -457,6 +593,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("audit"); p.add_argument("--json", action="store_true"); p.add_argument("--save"); p.set_defaults(func=cmd_audit)
     p = sub.add_parser("guard"); p.add_argument("--enforce", action="store_true"); p.add_argument("--list-tombstones", action="store_true"); p.set_defaults(func=cmd_guard)
     p = sub.add_parser("capabilities"); p.add_argument("action", choices=["search", "show", "mcp-list", "mcp-inspect", "mcp-call", "mcp-catalog"]); p.add_argument("query", nargs="?"); p.add_argument("--name"); p.add_argument("--limit", type=int, default=5); p.add_argument("--command"); p.add_argument("--tool"); p.add_argument("--args", default="{}"); p.add_argument("--timeout", type=int, default=30); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_capabilities)
+    p = sub.add_parser("adapters"); p.add_argument("action", nargs="?", default="list", choices=["list", "detect"]); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_adapters)
+    p = sub.add_parser("adopt"); p.add_argument("--agent", default="auto"); p.add_argument("--home"); p.add_argument("--root"); p.add_argument("--tier", type=int, default=2); p.add_argument("--days", type=int, default=14); p.add_argument("--include-quarantine", action="store_true"); p.add_argument("--format", choices=["md", "json"], default="md"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_adopt)
+    p = sub.add_parser("scan"); p.add_argument("--agent", default="auto"); p.add_argument("--home"); p.add_argument("--root"); p.add_argument("--days", type=int, default=14); p.add_argument("--json", action="store_true"); p.add_argument("--save"); p.set_defaults(func=cmd_scan)
+    p = sub.add_parser("propose"); p.add_argument("--agent", default="auto"); p.add_argument("--home"); p.add_argument("--root"); p.add_argument("--tier", type=int, default=2); p.add_argument("--days", type=int, default=14); p.add_argument("--include-quarantine", action="store_true"); p.add_argument("--format", choices=["md", "json"], default="md"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_propose)
+    p = sub.add_parser("approve-plan"); p.add_argument("plan"); p.add_argument("--items", default=""); p.add_argument("--all", action="store_true"); p.add_argument("--by", default="user"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_approve_plan)
+    p = sub.add_parser("apply-plan"); p.add_argument("plan"); p.add_argument("--yes", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_apply_plan)
+    p = sub.add_parser("rollback-plan"); p.add_argument("plan"); p.add_argument("--yes", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_rollback_plan)
+    p = sub.add_parser("verify-plan"); p.add_argument("plan"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_verify_plan)
+    p = sub.add_parser("skills"); p.add_argument("action", nargs="?", default="audit", choices=["audit", "propose"]); p.add_argument("--agent", default="auto"); p.add_argument("--home"); p.add_argument("--root"); p.add_argument("--days", type=int, default=14); p.add_argument("--tier", type=int, default=2); p.add_argument("--format", default="md"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_skills)
     p = sub.add_parser("admit"); p.add_argument("kind", choices=["skill", "instruction", "agent", "mcp", "plugin"]); p.add_argument("source"); p.add_argument("--name"); p.add_argument("--scope", default="global"); p.add_argument("--no-review", action="store_true"); p.add_argument("--review-model"); p.add_argument("--timeout", type=int, default=90); p.add_argument("--yes", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_admit)
     p = sub.add_parser("admission"); p.add_argument("action", nargs="?", default="status", choices=["status", "sync-policies", "approve"]); p.add_argument("id", nargs="?"); p.add_argument("--yes", action="store_true"); p.add_argument("--force", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_admission)
     p = sub.add_parser("doctor"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_doctor)

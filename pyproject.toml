@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tokensaver"
+version = "0.2.0"
+description = "Consent-first, self-optimizing token/context toolkit for AI coding agents (OpenCode, Claude Code, Codex, and generic agents)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []
+
+[project.scripts]
+tokensaver = "tokensaver.cli:main"
+
+[tool.setuptools]
+packages = ["tokensaver"]
